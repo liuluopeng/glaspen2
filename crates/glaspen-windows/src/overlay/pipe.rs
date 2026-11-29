@@ -5,7 +5,7 @@ fn pipe_wide_name() -> Vec<u16> {
         .collect()
 }
 
-use glaspen_ipc::panel_wire::{PanelDecoder, PanelInput};
+use glaspen_ipc::panel_wire::{PB_MAGIC, PanelDecoder, PanelInput};
 use std::io::Write as _;
 
 /// 一个连接的 typed Frame 写端。
@@ -1088,9 +1088,14 @@ fn process_canvas_overview(
 }
 
 fn process_download_update(request_id: u64, writer: &mut PanelOut) {
-    use std::io::{Read as _, Write as _};
+    use std::io::Read as _;
     use std::os::windows::io::AsRawHandle;
     let handle = HANDLE(writer.file.as_raw_handle());
+    // 主循环这时被下载阻塞, 这里"偷看"管道输入来处理取消下载。连接开头那
+    // 4 字节 GPB1 早被主解码器吃掉, 这个新解码器必须先喂同一个魔数——否则
+    // 每帧都会被判成"首帧不是 GPB1 魔数", 取消按钮静默失效。
+    let mut cancel_decoder = PanelDecoder::new();
+    let _ = cancel_decoder.feed(PB_MAGIC);
     let mut frame_at = std::time::Instant::now() - std::time::Duration::from_millis(200);
     let result = glaspen_core::update::download_to_cache(|received, total| {
         if total == 0
@@ -1114,7 +1119,7 @@ fn process_download_update(request_id: u64, writer: &mut PanelOut) {
         {
             let mut buf = vec![0u8; avail as usize];
             if let Ok(n) = writer.file.read(&mut buf) {
-                if let Ok(inputs) = PanelDecoder::new().feed(&buf[..n]) {
+                if let Ok(inputs) = cancel_decoder.feed(&buf[..n]) {
                     if inputs
                         .iter()
                         .any(|i| matches!(i, PanelInput::CancelDownload))

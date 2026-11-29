@@ -363,6 +363,21 @@ mod tests {
     }
 
     #[test]
+    fn magic_only_primes_decoder() {
+        // process_download_update 在下载中新建解码器"偷看"取消帧: 连接开头的
+        // magic 已被主解码器吃掉, 新解码器必须先单独喂 magic 才能解后续帧。
+        let mut decoder = PanelDecoder::new();
+        assert!(decoder.feed(PB_MAGIC).unwrap().is_empty());
+
+        let mut frame = crate::frame(5);
+        frame.body = Some(crate::proto::frame::Body::CancelDownloadRequest(
+            crate::proto::CancelDownloadRequest {},
+        ));
+        let inputs = decoder.feed(&crate::encode_frame(&frame)).unwrap();
+        assert!(matches!(inputs.first(), Some(PanelInput::CancelDownload)));
+    }
+
+    #[test]
     fn bad_version_rejected() {
         let mut frame = Frame {
             protocol_version: PROTOCOL_VERSION,
