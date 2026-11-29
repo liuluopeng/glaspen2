@@ -80,37 +80,37 @@ pub const ACTIONS: &[ActionDef] = &[
     ActionDef {
         id: "canvas_pan_left",
         mac_default: "ctrl+alt+A",
-        win_default: "cmd+alt+A",
+        win_default: "cmd+ctrl+A",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_pan_right",
         mac_default: "ctrl+alt+D",
-        win_default: "cmd+alt+D",
+        win_default: "cmd+ctrl+D",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_pan_up",
         mac_default: "ctrl+alt+W",
-        win_default: "cmd+alt+W",
+        win_default: "cmd+ctrl+W",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_pan_down",
         mac_default: "ctrl+alt+S",
-        win_default: "cmd+alt+S",
+        win_default: "cmd+ctrl+S",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_zoom_in",
         mac_default: "ctrl+alt+X",
-        win_default: "cmd+alt+X",
+        win_default: "cmd+ctrl+X",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_zoom_out",
         mac_default: "ctrl+alt+Z",
-        win_default: "cmd+alt+Z",
+        win_default: "cmd+ctrl+Z",
         win_force_bound: false,
     },
     ActionDef {

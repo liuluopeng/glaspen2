@@ -1,9 +1,9 @@
 // ── 鼠标 Raw Input: 无限画布镜头(拖动平移 + 滚轮缩放) ──
 // 行为对齐 macOS run.m 的事件 tap:
 //   - 修饰键 = 对应动作的 chord 修饰键(平移用 canvas_pan_up, 缩放用
-//     canvas_zoom_in; 默认 Ctrl+Alt), 且要求**恰好**是这套修饰键
+//     canvas_zoom_in; v9 起默认 Win+Ctrl), 且要求**恰好**是这套修饰键
 //     (macOS 用 (smods & relevant) == cameraMods 的相等比较);
-//   - Ctrl+Alt + 左键拖动 = 临时抓手, 内容跟随鼠标(手型拖动);
+//   - 画布修饰键 + 左键拖动 = 临时抓手, 内容跟随鼠标(手型拖动);
 //   - 滚轮缩放以鼠标位置为锚, 缩放上下限与提示同 macOS;
 //   - 书写中 / 非无限画布 / 涂鸦停用 → 全部忽略, 事件透传。
 //
@@ -44,11 +44,14 @@ fn camera_zoom_mods() -> u32 {
     modifier_mask_for("canvas_zoom_in")
 }
 
-/// 镜头手势(抓手拖动 / 滚轮缩放)用的修饰键掩码: **固定取主组合家族
-/// (Win+Alt)**, 不取被降级的 Alt+Shift —— Alt+Shift 是 Windows 语言切换热键,
-/// 按住拖/滚会切输入法。个别镜头键被别人占用时只降级键盘键, 鼠标手势仍用
-/// 主组合家族; 若用户把每个镜头键都改得没有主组合了, 再退回缩放键的掩码。
+/// 镜头手势(抓手拖动 / 滚轮缩放)用的修饰键掩码: **优先取带 Win 键的主组合
+/// 家族**(v9 起 = Win+Ctrl, v8 及以前 = Win+Alt), 不取被降级的 Alt+Shift ——
+/// Alt+Shift 是 Windows 语言切换热键, 按住拖/滚会切输入法。个别镜头键被别人
+/// 占用时只降级键盘键, 鼠标手势仍用主组合家族; 若用户把镜头键都改成不带 Win
+/// 的组合(如全改成 Ctrl+Alt), 退回缩放键的掩码跟随用户配置。
 fn camera_gesture_mods() -> u32 {
+    let win = MOD_WIN.0 as u32;
+    let shift = MOD_SHIFT.0 as u32;
     for action in [
         "canvas_zoom_in",
         "canvas_pan_up",
@@ -57,8 +60,9 @@ fn camera_gesture_mods() -> u32 {
         "canvas_pan_down",
         "canvas_zoom_out",
     ] {
-        if crate::overlay::effective_chord(action).starts_with("cmd+alt+") {
-            return modifier_mask_for(action);
+        let mask = modifier_mask_for(action);
+        if mask & win != 0 && mask & shift == 0 {
+            return mask;
         }
     }
     camera_zoom_mods()

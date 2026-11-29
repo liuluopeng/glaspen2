@@ -191,7 +191,7 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_left"
             if matches!(
                 norm,
-                "ctrl+alt+Left" | "ctrl+alt+A" | "ctrl+alt+shift+A" | "alt+shift+A"
+                "ctrl+alt+Left" | "ctrl+alt+A" | "ctrl+alt+shift+A" | "alt+shift+A" | "cmd+alt+A"
             ) =>
         {
             default(action)
@@ -199,7 +199,7 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_right"
             if matches!(
                 norm,
-                "ctrl+alt+Right" | "ctrl+alt+D" | "ctrl+alt+shift+D" | "alt+shift+D"
+                "ctrl+alt+Right" | "ctrl+alt+D" | "ctrl+alt+shift+D" | "alt+shift+D" | "cmd+alt+D"
             ) =>
         {
             default(action)
@@ -207,7 +207,7 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_up"
             if matches!(
                 norm,
-                "ctrl+alt+Up" | "ctrl+alt+W" | "ctrl+alt+shift+W" | "alt+shift+W"
+                "ctrl+alt+Up" | "ctrl+alt+W" | "ctrl+alt+shift+W" | "alt+shift+W" | "cmd+alt+W"
             ) =>
         {
             default(action)
@@ -215,7 +215,7 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_down"
             if matches!(
                 norm,
-                "ctrl+alt+Down" | "ctrl+alt+S" | "ctrl+alt+shift+S" | "alt+shift+S"
+                "ctrl+alt+Down" | "ctrl+alt+S" | "ctrl+alt+shift+S" | "alt+shift+S" | "cmd+alt+S"
             ) =>
         {
             default(action)
@@ -223,7 +223,7 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_zoom_in"
             if matches!(
                 norm,
-                "ctrl+alt+PageUp" | "ctrl+alt+X" | "ctrl+alt+shift+X" | "alt+shift+X"
+                "ctrl+alt+PageUp" | "ctrl+alt+X" | "ctrl+alt+shift+X" | "alt+shift+X" | "cmd+alt+X"
             ) =>
         {
             default(action)
@@ -231,7 +231,7 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_zoom_out"
             if matches!(
                 norm,
-                "ctrl+alt+PageDown" | "ctrl+alt+shift+Z" | "alt+shift+Z"
+                "ctrl+alt+PageDown" | "ctrl+alt+shift+Z" | "alt+shift+Z" | "cmd+alt+Z"
             ) =>
         {
             default(action)
@@ -341,11 +341,20 @@ mod tests {
     fn windows_legacy_migration() {
         assert_eq!(
             migrate_value(Platform::Windows, "canvas_pan_up", "ctrl+alt+Up").as_deref(),
-            Some("cmd+alt+W")
+            Some("cmd+ctrl+W")
         );
         assert_eq!(
             migrate_value(Platform::Windows, "canvas_pan_right", "alt+shift+D").as_deref(),
-            Some("cmd+alt+D")
+            Some("cmd+ctrl+D")
+        );
+        // v9: v8 的主组合 Win+Alt 也要迁到新的 Win+Ctrl
+        assert_eq!(
+            migrate_value(Platform::Windows, "canvas_pan_up", "cmd+alt+W").as_deref(),
+            Some("cmd+ctrl+W")
+        );
+        assert_eq!(
+            migrate_value(Platform::Windows, "canvas_zoom_out", "cmd+alt+Z").as_deref(),
+            Some("cmd+ctrl+Z")
         );
         assert_eq!(
             migrate_value(Platform::Windows, "settings", "ctrl+alt+shift+D").as_deref(),
