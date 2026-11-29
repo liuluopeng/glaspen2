@@ -66,7 +66,9 @@
 
 ## 工具链
 
-- Rust: `prost` / `prost-build`; `protoc` 已在本机 `/opt/homebrew/bin/protoc`;
+- Rust: `prost` / `prost-build`; `protoc` 由本机提供: macOS 走 homebrew
+  (`/opt/homebrew/bin/protoc`), Windows 放在 `.tools/protoc/bin/protoc.exe` 并在
+  本机 `.cargo/config.toml` 的 `[env]` 设 `PROTOC`(两处均 gitignore, 不入库);
 - Dart: `protoc_plugin` + `protobuf` package, 生成到 `flutter_settings/lib/src/proto/`;
 - Swift: SwiftProtobuf + `protoc-gen-swift`, 生成的 `.pb.swift` 纳入 build.rs 源列表;
 - 生成代码提交仓库, 构建时不依赖网络; `build.rs` 监视 `.proto` 变更。

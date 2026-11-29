@@ -5,7 +5,7 @@ fn pipe_wide_name() -> Vec<u16> {
         .collect()
 }
 
-use glaspen_ipc::panel_wire::{PanelDecoder, PanelInput};
+use glaspen_ipc::panel_wire::{PB_MAGIC, PanelDecoder, PanelInput};
 use std::io::Write as _;
 
 /// 一个连接的 typed Frame 写端。
@@ -238,7 +238,7 @@ fn handle_pipe_client(pipe: isize, hwnd: isize) {
                         };
                     }
                 }
-                PanelInput::OpenUrl { url } => open_url_checked(url),
+                PanelInput::OpenUrl { url } => open_url_checked(&url),
                 PanelInput::FlushBubbles { request_id } => {
                     glaspen_core::export::bubbles::flush_now();
                     let frame = glaspen_ipc::encode_page_op_frame(
@@ -708,6 +708,7 @@ fn process_set_setting(
                 );
                 let _ = writer.write_frame(&frame);
                 return;
+            }
         };
         use glaspen_core::settings_apply::SettingEffect;
         match effect {
@@ -1087,9 +1088,14 @@ fn process_canvas_overview(
 }
 
 fn process_download_update(request_id: u64, writer: &mut PanelOut) {
-    use std::io::{Read as _, Write as _};
+    use std::io::Read as _;
     use std::os::windows::io::AsRawHandle;
-    let handle = HANDLE(writer.as_raw_handle());
+    let handle = HANDLE(writer.file.as_raw_handle());
+    // 主循环这时被下载阻塞, 这里"偷看"管道输入来处理取消下载。连接开头那
+    // 4 字节 GPB1 早被主解码器吃掉, 这个新解码器必须先喂同一个魔数——否则
+    // 每帧都会被判成"首帧不是 GPB1 魔数", 取消按钮静默失效。
+    let mut cancel_decoder = PanelDecoder::new();
+    let _ = cancel_decoder.feed(PB_MAGIC);
     let mut frame_at = std::time::Instant::now() - std::time::Duration::from_millis(200);
     let result = glaspen_core::update::download_to_cache(|received, total| {
         if total == 0
@@ -1112,8 +1118,8 @@ fn process_download_update(request_id: u64, writer: &mut PanelOut) {
             && avail > 0
         {
             let mut buf = vec![0u8; avail as usize];
-            if let Ok(n) = writer.read(&mut buf) {
-                if let Ok(inputs) = PanelDecoder::new().feed(&buf[..n]) {
+            if let Ok(n) = writer.file.read(&mut buf) {
+                if let Ok(inputs) = cancel_decoder.feed(&buf[..n]) {
                     if inputs
                         .iter()
                         .any(|i| matches!(i, PanelInput::CancelDownload))
@@ -1129,7 +1135,7 @@ fn process_download_update(request_id: u64, writer: &mut PanelOut) {
         Ok((path, received, total)) => {
             tracing::info!("更新包已下载: {}", path.display());
             *DOWNLOADED_INSTALLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
-            let p = path.to_string_lossy().replace('\', "/");
+            let p = path.to_string_lossy().replace('\\', "/");
             let frame = glaspen_ipc::encode_download_progress_frame(
                 request_id, received, total, true, "", &p,
             );

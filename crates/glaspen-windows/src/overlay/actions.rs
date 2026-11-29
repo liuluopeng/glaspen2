@@ -336,6 +336,7 @@ fn clear_screen(state: &mut OverlayState) {
     state.canvas
         .draw_grid(state.draw.show_grid, state.draw.grid_divider);
     state.canvas.set_bg_alpha(BG_BLOCK);
+    state.canvas.present_all();
     let created = glaspen_core::export::glaspen2_clear_strokes(state.canvas.w, state.canvas.h);
     if created == 0 {
         // 当前页从未涂鸦:不能连续创建空白画布(macOS 同款提示)
@@ -914,7 +915,7 @@ unsafe fn handle_keyboard_raw(buf: &[u64], state: &mut OverlayState) {
         && state.draw.enabled
         && !state.in_stroke()
         && !state.camera_blocked
-        && (mods_match_exact(camera_pan_mods()) || mods_match_exact(camera_zoom_mods()))
+        && camera_mods_match()
     {
         set_input_blocking(state.canvas.hwnd, true, "camera-mods");
         state.camera_blocked = true;

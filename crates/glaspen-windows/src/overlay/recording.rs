@@ -50,18 +50,27 @@ fn recording_feed(state: &mut OverlayState, slot: RecSlot, event: RecordingEvent
 }
 
 /// 热键按下:先提交在写笔画(事件里的笔画数必须是提交后的计数, 否则窗口会
-/// 漏掉正在写的那一笔), 再喂 StartPressed。重复按下由状态机忽略。
+/// 漏掉正在写的那一笔), 再喂 StartPressed。同一槽位已在录制时(热键自动重复/
+/// 重复按下)直接忽略, 不重复提交在写笔画——否则会把一笔切碎(GIF 断连)。
 fn recording_start(state: &mut OverlayState, mode: RecordingMode) {
     // 总开关是 adapter 门(RegisterHotKey 层集成关时不注册 2/3, 这里再守一道,
     // 与旧 dispatch_hotkey 一致);状态机自己也会防御性忽略。
     if mode.is_chat() && !state.draw.chat_integration {
         return;
     }
+    // 幂等守卫必须在 finish_active_stroke **之前**: 同一槽位已在录制时再次收到
+    // Start(键盘自动重复/重复按下)不能把正在写的一笔提交掉, 否则每 ~90ms 切
+    // 一笔, 录出的 GIF 会断触。MOD_NOREPEAT 是第一道防线, 这里是它没生效
+    // (注入输入/系统策略)时的兜底。
+    let slot = recording_slot_of(mode);
+    if !recording_machine(state, slot).is_idle() {
+        return;
+    }
     finish_active_stroke(state);
     let stroke_count = glaspen_core::export::glaspen2_stroke_count().max(0) as u32;
     recording_feed(
         state,
-        recording_slot_of(mode),
+        slot,
         RecordingEvent::StartPressed { mode, stroke_count },
     );
 }

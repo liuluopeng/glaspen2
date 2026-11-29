@@ -5,7 +5,9 @@
 // **动作 id / Windows 默认键 / 保留组合 / 强制绑定动作的唯一来源是
 // `glaspen_core::ui`**(与 macOS 壳、Flutter 面板共用同一份 schema); 本文件
 // 只保留历史迁移表(旧版本默认值), 不再维护第二份现行默认键表。
-// 实体键与 macOS 不同: 核心用 Ctrl+Alt, 镜头用 Win+Alt, 不照搬 ⌘⌃。
+// 实体键与 macOS 不同: 核心用 Ctrl+Alt。无限画布的**键盘**镜头动作默认
+// 不绑定(每个用户可用的组合不同, 由面板自选); 鼠标手势固定 Ctrl+Alt,
+// 不跟随键盘键(见 mouse.rs 的 CAMERA_GESTURE_MODS)。
 //
 // 实现差异: macOS 用 CGEventTap 自己匹配 chord; Windows 用 RegisterHotKey
 // 让系统匹配(不挂低级键盘钩子 —— 钩子会同步卡系统输入管线)。因此:
@@ -18,7 +20,6 @@
 // 面板保存的是 action → chord 的完整表。
 
 use glaspen_core::action_effect::{effect_for_action, ActionEffect, CameraDir, ZoomDir};
-use glaspen_core::camera::Camera;
 use glaspen_core::ui;
 
 /// 本壳只跑 Windows; core 的 UI schema 按平台分列。
@@ -64,9 +65,13 @@ const HOTKEY_ID_SEND: i32 = 18;
 /// 7 = 换粗细默认从 ⇧W 改成 ⇧T(⇧W 要让给镜头降级 Ctrl+Alt+Shift+W)。
 /// 8 = 镜头键回到 Win+Alt(不再整套 Ctrl+Alt+Shift); 个别键被占时**单键**降级
 ///     Alt+Shift+同键(不做 4 键组合)。v7 落库的镜头值归一回 Win+Alt 重新决定。
+/// 9 = 镜头键 Win+Alt → Win+Ctrl(与 macOS 面板镜头键的 ⌘⌃ 相对位置一致);
+///     v8 落库的 Win+Alt / 降级 Alt+Shift 镜头值统一迁到新的 Win+Ctrl 默认。
+/// 10 = 镜头键盘动作**默认不绑定**(每个用户可用的组合不同, 由面板自选);
+///     鼠标手势固定 Ctrl+Alt。v9 的 Win+Ctrl 及更早各代镜头值统一迁到"未绑定"。
 /// 迁移只做一次 —— 用户之后自己改回旧组合, 不会在每次启动被反复改写。
 const SHORTCUTS_DEFAULTS_VERSION_KEY: &str = "shortcuts_defaults_v";
-const SHORTCUTS_DEFAULTS_VERSION: i32 = 8;
+const SHORTCUTS_DEFAULTS_VERSION: i32 = 10;
 
 /// 规范化 chord: 规则/按键名表/错误分支的唯一实现在 `glaspen_core::chord`(D2)。
 /// 空串 = 未绑定; 合法返回固定顺序 cmd→ctrl→alt→shift→Key; 非法返回 None。
@@ -288,12 +293,22 @@ fn build_effective_saved(saved: &HashMap<String, String>) -> Vec<(&'static str, 
     out
 }
 
+/// 按住类固定热键的修饰位: Ctrl+Alt, **必须带 MOD_NOREPEAT**。
+///
+/// 不带 NOREPEAT 时按住 Ctrl+Alt+R 会按键盘自动重复率(~90ms)持续投递
+/// WM_HOTKEY; 每次 dispatch 都会走 `recording_start` → `finish_active_stroke`,
+/// 把正在写的一笔切碎, 录出的 GIF 断连(macOS 侧对应 R275/R277 的
+/// `route_keyboard` is_repeat 过滤/消费)。回归测试见
+/// `fixed_hotkeys_suppress_autorepeat`。
+const FIXED_HOTKEY_MODS: HOT_KEY_MODIFIERS =
+    HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
+
 /// 固定热键: R 按住录 GIF 永远注册; 2/3 只在手写消息集成开启时
 /// 注册 —— 集成关必须直通前台(AGENTS 铁律: 关 = ⌘⌃2/⌘⌃3 热键直通不劫持),
 /// RegisterHotKey 注册即吞键, dispatch 里再判断是来不及的。
 /// (退出走可配置动作表的 "quit", 不再在这里重复注册。)
 fn register_fixed(hwnd: HWND, chat_integration: bool) {
-    let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0);
+    let mods = FIXED_HOTKEY_MODS;
     let mut keys = vec![(HOTKEY_ID_GIF, b'R' as u32)];
     if chat_integration {
         keys.push((HOTKEY_ID_DRAFT, b'2' as u32));
@@ -312,28 +327,12 @@ fn unregister_fixed(hwnd: HWND) {
     }
 }
 
-/// 注册失败时的降级组合: 镜头键的 Win+Alt+键 在不少机器上被常驻软件占用
-/// (实测 Win+Alt+W/D 会返回 1409), 单独换成 Alt+Shift+同键。
-///
-/// 只降级失败的那个键, 不做"整套降级": 整套要么得用 Ctrl+Alt+Shift(4 个键,
-/// 手按不动), 要么全用 Alt+Shift(按住会切输入法)。鼠标手势另用 Win+Alt 掩码,
-/// 不依赖被降级的键, 所以不会因为 W/D 降级而把语言切走。
-fn registration_fallback(action: &str, chord: &str) -> Option<String> {
-    if !action.starts_with("canvas_") {
-        return None;
-    }
-    let key = chord.strip_prefix("cmd+alt+")?;
-    Some(format!("alt+shift+{key}"))
-}
-
 /// 注销并重新注册可配置动作的热键(固定热键不动)。
 fn register_actions_locked(reg: &mut HotkeyRegistry, hwnd: HWND) {
     for id in reg.registered.drain(..) {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
     }
-    // 拷贝一份再遍历: 降级注册时要改写 reg.effective[idx](面板/日志显示实际值)
     let effective = reg.effective.clone();
-    let mut fallback_used = false;
     for (idx, (action, chord)) in effective.iter().enumerate() {
         if chord.is_empty() {
             continue;
@@ -369,36 +368,12 @@ fn register_actions_locked(reg: &mut HotkeyRegistry, hwnd: HWND) {
         let id = HOTKEY_ID_ACTION_BASE + idx as i32;
         match unsafe { RegisterHotKey(Some(hwnd), id, flags, vk) } {
             Ok(()) => reg.registered.push(id),
-            Err(e) => {
-                // 镜头键被其它程序占用(Win+Alt+W/D 很常见): 单键降级 Alt+Shift+同键
-                let fallback = registration_fallback(action, chord)
-                    .filter(|alt| parse_chord(alt).is_some());
-                let Some(alt) = fallback else {
-                    tracing::warn!(
-                        "[hotkey] {action}={chord} 注册失败(被系统/其它程序占用?): {e}"
-                    );
-                    continue;
-                };
-                let (mods2, vk2) = parse_chord(&alt).expect("fallback 已在上面校验");
-                let flags2 = if repeatable {
-                    HOT_KEY_MODIFIERS(mods2)
-                } else {
-                    HOT_KEY_MODIFIERS(mods2 | MOD_NOREPEAT.0 as u32)
-                };
-                match unsafe { RegisterHotKey(Some(hwnd), id, flags2, vk2) } {
-                    Ok(()) => {
-                        tracing::info!(
-                            "[hotkey] {action}={chord} 被占用, 单独降级为 {alt}"
-                        );
-                        reg.effective[idx].1 = alt;
-                        reg.registered.push(id);
-                        fallback_used = true;
-                    }
-                    Err(e2) => tracing::warn!(
-                        "[hotkey] {action}={chord} 注册失败, 降级 {alt} 也失败: {e2}"
-                    ),
-                }
-            }
+            // 不再自动降级(Alt+Shift 会切输入法、Win 系列会被系统/其它软件抢):
+            // 组合被占就保持用户填的值不变, 只告警; 面板会显示实际未生效,
+            // 用户可自己换一个可用的组合。
+            Err(e) => tracing::warn!(
+                "[hotkey] {action}={chord} 注册失败(被系统/其它程序占用?), 已跳过: {e}"
+            ),
         }
     }
     // 生效表(含未绑定)写进日志, 排障时一眼看到底注册了什么
@@ -414,13 +389,6 @@ fn register_actions_locked(reg: &mut HotkeyRegistry, hwnd: HWND) {
         })
         .collect();
     tracing::info!("[hotkey] 生效快捷键: {}", summary.join(" "));
-    if fallback_used {
-        // 回推实际生效表: 否则面板"恢复默认/保存"后仍显示默认值, 和真实热键不一致
-        let table = effective_json_locked(reg);
-        if let Ok(quoted) = serde_json::to_string(&table) {
-            push_settings_changed(&format!("\"shortcuts\":{quoted}"));
-        }
-    }
 }
 
 fn effective_json_locked(reg: &HotkeyRegistry) -> String {
@@ -615,30 +583,6 @@ pub(crate) fn chord_display(action: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("+")
-}
-
-/// 某动作当前生效的 chord 文本(未绑定/未知返回空串)。
-/// 鼠标镜头手势用它判断"主组合家族"是不是 Win+Alt。
-pub(crate) fn effective_chord(action: &str) -> String {
-    let reg = lock_registry();
-    reg.effective
-        .iter()
-        .find(|(a, _)| *a == action)
-        .map(|(_, c)| c.clone())
-        .unwrap_or_default()
-}
-
-/// 某动作当前组合的修饰键掩码(MOD_*); 未绑定/非法返回 0。
-/// 鼠标滚轮缩放用它: 改键后鼠标自动跟随(与 macOS gl_shortcut_modifier_mask_for 一致)。
-pub(crate) fn modifier_mask_for(action: &str) -> u32 {
-    let reg = lock_registry();
-    let chord = reg
-        .effective
-        .iter()
-        .find(|(a, _)| *a == action)
-        .map(|(_, c)| c.as_str())
-        .unwrap_or("");
-    parse_chord(chord).map(|(m, _)| m).unwrap_or(0)
 }
 
 /// 模式切换(活页本 ↔ 无限画布)后刷新镜头热键注册。
@@ -868,8 +812,19 @@ mod tests {
             .clone()
     }
 
-    /// v4 默认: **所有动作都有键**。核心/开关 = Ctrl+Alt+字母,
-    /// 镜头/缩放 = Win+Alt+W/A/S/D、X/Z。
+    /// 按住类固定热键(R/2/3)必须是 Ctrl+Alt + MOD_NOREPEAT: 少了 NOREPEAT
+    /// 按住热键时 WM_HOTKEY 会按 ~90ms 重复, 每次都会 finish_active_stroke,
+    /// 把正在写的笔画切碎, 录出的 GIF 断连。
+    #[test]
+    fn fixed_hotkeys_suppress_autorepeat() {
+        let bits = FIXED_HOTKEY_MODS.0;
+        assert_ne!(bits & MOD_NOREPEAT.0, 0, "固定热键必须带 MOD_NOREPEAT");
+        assert_ne!(bits & MOD_CONTROL.0, 0);
+        assert_ne!(bits & MOD_ALT.0, 0);
+    }
+
+    /// v10 默认: 核心/开关动作都有键(Ctrl+Alt 族); **无限画布镜头/缩放的键盘
+    /// 动作默认不绑定**(每个用户可用的组合不同, 由面板自选); 鼠标手势固定 Ctrl+Alt。
     #[test]
     fn windows_defaults_cover_all_actions() {
         let effective = build_effective_saved(&HashMap::new());
@@ -881,12 +836,12 @@ mod tests {
             ("width_swap", "ctrl+alt+T"),
             ("toggle_draw", "ctrl+alt+V"),
             ("toggle_free_canvas", "ctrl+alt+I"),
-            ("canvas_pan_left", "cmd+alt+A"),
-            ("canvas_pan_right", "cmd+alt+D"),
-            ("canvas_pan_up", "cmd+alt+W"),
-            ("canvas_pan_down", "cmd+alt+S"),
-            ("canvas_zoom_in", "cmd+alt+X"),
-            ("canvas_zoom_out", "cmd+alt+Z"),
+            ("canvas_pan_left", ""),
+            ("canvas_pan_right", ""),
+            ("canvas_pan_up", ""),
+            ("canvas_pan_down", ""),
+            ("canvas_zoom_in", ""),
+            ("canvas_zoom_out", ""),
             ("clear", "ctrl+alt+C"),
             ("export", "ctrl+alt+G"),
             ("copy_svg", "ctrl+alt+S"),
@@ -899,17 +854,20 @@ mod tests {
             assert_eq!(chord_of(&effective, action), chord, "动作 {action} 默认键");
         }
         assert_eq!(ui::ACTIONS.len(), effective.len());
-        // v4: 默认表里不再有"未绑定"的动作
-        assert!(
-            effective.iter().all(|(_, c)| !c.is_empty()),
-            "默认表不应有空绑定: {effective:?}"
-        );
+        // 只有 6 个镜头动作默认未绑定; 其余动作仍必须有默认键
+        for (action, chord) in &effective {
+            if action.starts_with("canvas_") {
+                assert!(chord.is_empty(), "镜头动作默认应未绑定: {action}={chord}");
+            } else {
+                assert!(!chord.is_empty(), "非镜头动作应有默认键: {action}");
+            }
+        }
     }
 
-    /// 镜头默认必须是同一套前缀(cmd+alt), 否则"整套降级"无法覆盖全部镜头键;
-    /// 降级后应得到 alt+shift+同一字母(整套一致)。
+    /// 无限画布镜头的**键盘**动作默认不绑定(用户自选可用组合); 鼠标手势固定
+    /// Ctrl+Alt, 与键盘键解耦, 所以改键不会影响拖动/滚轮。
     #[test]
-    fn camera_defaults_share_one_family() {
+    fn camera_keyboard_defaults_unbound() {
         let camera: Vec<_> = hotkey_actions()
             .into_iter()
             .filter(|(a, _)| a.starts_with("canvas_"))
@@ -917,34 +875,14 @@ mod tests {
         assert_eq!(camera.len(), 6);
         for (action, chord) in camera {
             assert!(
-                chord.starts_with("cmd+alt+"),
-                "镜头默认 {action}={chord} 不在 cmd+alt 家族"
-            );
-            let alt = registration_fallback(action, chord).expect("镜头应有降级组合");
-            assert!(
-                alt.starts_with("alt+shift+"),
-                "降级 {action}={alt} 应为单键 Alt+Shift(不再用 4 键组合)"
+                chord.is_empty(),
+                "镜头键盘默认应为未绑定(用户自选): {action}={chord}"
             );
         }
     }
 
-    /// 镜头键被占用时**单键**降级到 Alt+Shift+同键(2 个修饰键, 不做 4 键整套);
-    /// 非镜头动作不降级。
-    #[test]
-    fn camera_fallback_chords() {
-        assert_eq!(
-            registration_fallback("canvas_pan_up", "cmd+alt+W").as_deref(),
-            Some("alt+shift+W")
-        );
-        assert_eq!(
-            registration_fallback("canvas_zoom_out", "cmd+alt+Z").as_deref(),
-            Some("alt+shift+Z")
-        );
-        assert_eq!(registration_fallback("undo", "ctrl+alt+Z"), None);
-        assert_eq!(registration_fallback("canvas_pan_up", "ctrl+alt+W"), None);
-    }
-
-    /// 各代旧默认(含"未绑定 = 空串")都能一次性迁到 v4; 迁移幂等。
+    /// 各代旧默认(含"未绑定 = 空串")都能一次性迁到当前默认(v10: 镜头 → 未绑定);
+    /// 迁移幂等。
     #[test]
     fn legacy_windows_defaults_are_migrated() {
         // v1~v3 的那 8 个"默认未绑定"动作: 空串 → v4 默认键
@@ -982,17 +920,21 @@ mod tests {
         assert_eq!(migrate_legacy_defaults(&mut v1), 7);
         assert_eq!(migrate_legacy_defaults(&mut v1), 0); // 幂等
         let effective = build_effective_saved(&v1);
-        assert_eq!(chord_of(&effective, "canvas_pan_left"), "cmd+alt+A");
-        assert_eq!(chord_of(&effective, "canvas_pan_right"), "cmd+alt+D");
-        assert_eq!(chord_of(&effective, "canvas_pan_up"), "cmd+alt+W");
-        assert_eq!(chord_of(&effective, "canvas_pan_down"), "cmd+alt+S");
-        assert_eq!(chord_of(&effective, "canvas_zoom_in"), "cmd+alt+X");
-        assert_eq!(chord_of(&effective, "canvas_zoom_out"), "cmd+alt+Z");
+        for action in [
+            "canvas_pan_left",
+            "canvas_pan_right",
+            "canvas_pan_up",
+            "canvas_pan_down",
+            "canvas_zoom_in",
+            "canvas_zoom_out",
+        ] {
+            assert_eq!(chord_of(&effective, action), "", "v1 应迁到未绑定: {action}");
+        }
         assert_eq!(chord_of(&effective, "quit"), "ctrl+alt+shift+Q");
         assert_eq!(chord_of(&effective, "settings"), "ctrl+alt+D");
 
-        // v4: 半套降级(个别镜头 alt+shift) → 归一回 Win+Alt, 再由注册逻辑整套决定
-        let mut v4 = saved(&[
+        // v8: Win+Alt 主组合 + 个别 Alt+Shift 降级 → 归档到未绑定
+        let mut v8 = saved(&[
             ("canvas_pan_left", "cmd+alt+A"),
             ("canvas_pan_right", "alt+shift+D"),
             ("canvas_pan_up", "alt+shift+W"),
@@ -1000,20 +942,20 @@ mod tests {
             ("canvas_zoom_in", "cmd+alt+X"),
             ("canvas_zoom_out", "cmd+alt+Z"),
         ]);
-        assert_eq!(migrate_legacy_defaults(&mut v4), 2);
-        let effective4 = build_effective_saved(&v4);
-        for (action, chord) in [
-            ("canvas_pan_left", "cmd+alt+A"),
-            ("canvas_pan_right", "cmd+alt+D"),
-            ("canvas_pan_up", "cmd+alt+W"),
-            ("canvas_pan_down", "cmd+alt+S"),
-            ("canvas_zoom_in", "cmd+alt+X"),
-            ("canvas_zoom_out", "cmd+alt+Z"),
+        assert_eq!(migrate_legacy_defaults(&mut v8), 6);
+        let effective8 = build_effective_saved(&v8);
+        for action in [
+            "canvas_pan_left",
+            "canvas_pan_right",
+            "canvas_pan_up",
+            "canvas_pan_down",
+            "canvas_zoom_in",
+            "canvas_zoom_out",
         ] {
-            assert_eq!(chord_of(&effective4, action), chord, "v4 归一回 {action}");
+            assert_eq!(chord_of(&effective8, action), "", "v8 应迁到未绑定: {action}");
         }
 
-        // v3: 镜头 Ctrl+Alt+Shift+字母 → v4 Win+Alt+字母
+        // v3: 镜头 Ctrl+Alt+Shift+字母 → v10 未绑定
         let mut v3 = saved(&[
             ("canvas_pan_left", "ctrl+alt+shift+A"),
             ("canvas_pan_right", "ctrl+alt+shift+D"),
@@ -1026,12 +968,38 @@ mod tests {
         ]);
         assert_eq!(migrate_legacy_defaults(&mut v3), 6);
         let effective3 = build_effective_saved(&v3);
-        assert_eq!(chord_of(&effective3, "canvas_pan_left"), "cmd+alt+A");
-        assert_eq!(chord_of(&effective3, "canvas_pan_right"), "cmd+alt+D");
-        assert_eq!(chord_of(&effective3, "canvas_zoom_in"), "cmd+alt+X");
-        assert_eq!(chord_of(&effective3, "canvas_zoom_out"), "cmd+alt+Z");
+        for action in [
+            "canvas_pan_left",
+            "canvas_pan_right",
+            "canvas_zoom_in",
+            "canvas_zoom_out",
+        ] {
+            assert_eq!(chord_of(&effective3, action), "", "v3 应迁到未绑定: {action}");
+        }
         assert_eq!(chord_of(&effective3, "settings"), "ctrl+alt+D");
         assert_eq!(chord_of(&effective3, "quit"), "ctrl+alt+shift+Q");
+
+        // v9: 镜头 Win+Ctrl+字母 → v10 未绑定
+        let mut v9 = saved(&[
+            ("canvas_pan_left", "cmd+ctrl+A"),
+            ("canvas_pan_right", "cmd+ctrl+D"),
+            ("canvas_pan_up", "cmd+ctrl+W"),
+            ("canvas_pan_down", "cmd+ctrl+S"),
+            ("canvas_zoom_in", "cmd+ctrl+X"),
+            ("canvas_zoom_out", "cmd+ctrl+Z"),
+        ]);
+        assert_eq!(migrate_legacy_defaults(&mut v9), 6);
+        let effective9 = build_effective_saved(&v9);
+        for action in [
+            "canvas_pan_left",
+            "canvas_pan_right",
+            "canvas_pan_up",
+            "canvas_pan_down",
+            "canvas_zoom_in",
+            "canvas_zoom_out",
+        ] {
+            assert_eq!(chord_of(&effective9, action), "", "v9 应迁到未绑定: {action}");
+        }
     }
 
     /// 只有"仍等于旧默认"的存档才迁移, 用户自己配的组合不动。
@@ -1130,7 +1098,16 @@ mod tests {
                 "{} 的默认值必须来自 core",
                 action.id
             );
-            assert!(!chord.is_empty(), "{} 在 Windows 必须有默认键", action.id);
+            // 无限画布镜头键盘动作在 Windows 默认不绑定(用户自选), 其余必须有默认键
+            if action.id.starts_with("canvas_") {
+                assert!(
+                    chord.is_empty(),
+                    "{} 的镜头键盘默认应为未绑定(用户自选)",
+                    action.id
+                );
+            } else {
+                assert!(!chord.is_empty(), "{} 在 Windows 必须有默认键", action.id);
+            }
             assert!(
                 !is_reserved(&chord),
                 "{} 的默认键 {chord} 不能是保留组合",

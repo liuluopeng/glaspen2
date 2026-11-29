@@ -191,7 +191,12 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_left"
             if matches!(
                 norm,
-                "ctrl+alt+Left" | "ctrl+alt+A" | "ctrl+alt+shift+A" | "alt+shift+A"
+                "ctrl+alt+Left"
+                    | "ctrl+alt+A"
+                    | "ctrl+alt+shift+A"
+                    | "alt+shift+A"
+                    | "cmd+alt+A"
+                    | "cmd+ctrl+A"
             ) =>
         {
             default(action)
@@ -199,7 +204,12 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_right"
             if matches!(
                 norm,
-                "ctrl+alt+Right" | "ctrl+alt+D" | "ctrl+alt+shift+D" | "alt+shift+D"
+                "ctrl+alt+Right"
+                    | "ctrl+alt+D"
+                    | "ctrl+alt+shift+D"
+                    | "alt+shift+D"
+                    | "cmd+alt+D"
+                    | "cmd+ctrl+D"
             ) =>
         {
             default(action)
@@ -207,7 +217,12 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_up"
             if matches!(
                 norm,
-                "ctrl+alt+Up" | "ctrl+alt+W" | "ctrl+alt+shift+W" | "alt+shift+W"
+                "ctrl+alt+Up"
+                    | "ctrl+alt+W"
+                    | "ctrl+alt+shift+W"
+                    | "alt+shift+W"
+                    | "cmd+alt+W"
+                    | "cmd+ctrl+W"
             ) =>
         {
             default(action)
@@ -215,7 +230,12 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_pan_down"
             if matches!(
                 norm,
-                "ctrl+alt+Down" | "ctrl+alt+S" | "ctrl+alt+shift+S" | "alt+shift+S"
+                "ctrl+alt+Down"
+                    | "ctrl+alt+S"
+                    | "ctrl+alt+shift+S"
+                    | "alt+shift+S"
+                    | "cmd+alt+S"
+                    | "cmd+ctrl+S"
             ) =>
         {
             default(action)
@@ -223,7 +243,12 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_zoom_in"
             if matches!(
                 norm,
-                "ctrl+alt+PageUp" | "ctrl+alt+X" | "ctrl+alt+shift+X" | "alt+shift+X"
+                "ctrl+alt+PageUp"
+                    | "ctrl+alt+X"
+                    | "ctrl+alt+shift+X"
+                    | "alt+shift+X"
+                    | "cmd+alt+X"
+                    | "cmd+ctrl+X"
             ) =>
         {
             default(action)
@@ -231,7 +256,11 @@ fn windows_legacy_target(action: &str, norm: &str) -> Option<&'static str> {
         "canvas_zoom_out"
             if matches!(
                 norm,
-                "ctrl+alt+PageDown" | "ctrl+alt+shift+Z" | "alt+shift+Z"
+                "ctrl+alt+PageDown"
+                    | "ctrl+alt+shift+Z"
+                    | "alt+shift+Z"
+                    | "cmd+alt+Z"
+                    | "cmd+ctrl+Z"
             ) =>
         {
             default(action)
@@ -339,13 +368,26 @@ mod tests {
 
     #[test]
     fn windows_legacy_migration() {
+        // v10: 镜头键盘动作默认不绑定, 各代旧默认(含 v9 的 Win+Ctrl)都迁到空串
         assert_eq!(
             migrate_value(Platform::Windows, "canvas_pan_up", "ctrl+alt+Up").as_deref(),
-            Some("cmd+alt+W")
+            Some("")
         );
         assert_eq!(
             migrate_value(Platform::Windows, "canvas_pan_right", "alt+shift+D").as_deref(),
-            Some("cmd+alt+D")
+            Some("")
+        );
+        assert_eq!(
+            migrate_value(Platform::Windows, "canvas_pan_up", "cmd+alt+W").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            migrate_value(Platform::Windows, "canvas_zoom_out", "cmd+alt+Z").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            migrate_value(Platform::Windows, "canvas_zoom_in", "cmd+ctrl+X").as_deref(),
+            Some("")
         );
         assert_eq!(
             migrate_value(Platform::Windows, "settings", "ctrl+alt+shift+D").as_deref(),

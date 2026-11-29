@@ -125,6 +125,11 @@ pub enum PanelInput {
     },
 }
 
+/// proto 里的枚举字段是 i32; 转成 typed 枚举, 未知编号按解码错误处理。
+fn proto_enum<T: TryFrom<i32>>(value: i32, name: &str) -> Result<T, FrameError> {
+    T::try_from(value).map_err(|_| FrameError::Decode(format!("未知的 {name} 取值: {value}")))
+}
+
 fn panel_input_from_frame(frame: Frame) -> Result<PanelInput, FrameError> {
     if frame.protocol_version != 0 && frame.protocol_version != PROTOCOL_VERSION {
         return Err(FrameError::Decode(format!(
@@ -155,6 +160,68 @@ fn panel_input_from_frame(frame: Frame) -> Result<PanelInput, FrameError> {
                 max_size: req.max_size,
             })
         }
+        Some(crate::proto::frame::Body::PageOpRequest(req)) => Ok(PanelInput::PageOp {
+            request_id: frame.request_id,
+            request: req,
+        }),
+        Some(crate::proto::frame::Body::GetBubblesRequest(_)) => Ok(PanelInput::GetBubbles {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::NavigateToPageRequest(req)) => {
+            Ok(PanelInput::NavigateToPage {
+                screen_id: req.screen_id,
+            })
+        }
+        Some(crate::proto::frame::Body::HotkeyCommand(req)) => {
+            Ok(PanelInput::Hotkey { key: req.key })
+        }
+        Some(crate::proto::frame::Body::OpenUrlCommand(req)) => {
+            Ok(PanelInput::OpenUrl { url: req.url })
+        }
+        Some(crate::proto::frame::Body::FlushBubblesRequest(_)) => Ok(PanelInput::FlushBubbles {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::AppVersionRequest(_)) => Ok(PanelInput::AppVersion {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::CanvasOverviewRequest(req)) => {
+            Ok(PanelInput::CanvasOverview {
+                request_id: frame.request_id,
+                w: req.w,
+                h: req.h,
+                action: proto_enum(req.action, "CanvasAction")?,
+            })
+        }
+        Some(crate::proto::frame::Body::BackupCommandRequest(req)) => {
+            Ok(PanelInput::BackupCommand {
+                request_id: frame.request_id,
+                command: proto_enum(req.command, "BackupCommand")?,
+            })
+        }
+        Some(crate::proto::frame::Body::ChatLoginRequest(_)) => Ok(PanelInput::ChatLogin {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::ExportPdfRequest(_)) => Ok(PanelInput::ExportPdf {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::CheckUpdateRequest(_)) => Ok(PanelInput::CheckUpdate {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::NasBackupRequest(_)) => Ok(PanelInput::NasBackup {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::ApplyUpdateRequest(_)) => Ok(PanelInput::ApplyUpdate {
+            request_id: frame.request_id,
+        }),
+        Some(crate::proto::frame::Body::DownloadUpdateRequest(_)) => {
+            Ok(PanelInput::DownloadUpdate {
+                request_id: frame.request_id,
+            })
+        }
+        Some(crate::proto::frame::Body::CancelDownloadRequest(_)) => Ok(PanelInput::CancelDownload),
+        Some(crate::proto::frame::Body::UiConfigRequest(_)) => Ok(PanelInput::GetUiConfig {
+            request_id: frame.request_id,
+        }),
         _ => Err(FrameError::Decode("面板管道不支持该 Frame".to_string())),
     }
 }
@@ -219,6 +286,95 @@ mod tests {
         assert_eq!(*request_id, 9);
         assert_eq!(key, "grid");
         assert_eq!(value, &serde_json::json!(true));
+    }
+
+    #[test]
+    fn ui_config_request_decodes() {
+        // Windows 面板连上管道后的第一帧就是 uiConfig(见 main.bridge.dart 的
+        // onConnected); 之前解码器没接通这个分支, 面板表现为"未连接到主程序"。
+        let mut frame = crate::frame(11);
+        frame.body = Some(crate::proto::frame::Body::UiConfigRequest(
+            crate::proto::UiConfigRequest {
+                panel_protocol_version: PROTOCOL_VERSION,
+            },
+        ));
+        let mut bytes = PB_MAGIC.to_vec();
+        bytes.extend_from_slice(&crate::encode_frame(&frame));
+        let inputs = PanelDecoder::new().feed(&bytes).unwrap();
+        assert!(matches!(&inputs[0], PanelInput::GetUiConfig { request_id } if *request_id == 11));
+    }
+
+    #[test]
+    fn every_request_body_maps_to_panel_input() {
+        // 面板发来的每种 typed 请求都必须有解码分支; 漏一个就会让面板断连重试。
+        use crate::proto;
+        let bodies = vec![
+            proto::frame::Body::GetSettingsRequest(Default::default()),
+            proto::frame::Body::SetSetting(proto::SetSetting {
+                key: "grid".into(),
+                value: None,
+            }),
+            proto::frame::Body::ListPagesRequest(Default::default()),
+            proto::frame::Body::PageThumbnailsRequest(proto::PageThumbnailsRequest {
+                ids: vec![1],
+                max_size: 64,
+            }),
+            proto::frame::Body::PageOpRequest(proto::PageOpRequest {
+                kind: "delete".into(),
+                ..Default::default()
+            }),
+            proto::frame::Body::GetBubblesRequest(Default::default()),
+            proto::frame::Body::NavigateToPageRequest(proto::NavigateToPageRequest {
+                screen_id: 3,
+            }),
+            proto::frame::Body::HotkeyCommand(proto::HotkeyCommand { key: "Z".into() }),
+            proto::frame::Body::OpenUrlCommand(proto::OpenUrlCommand {
+                url: "https://example.com".into(),
+            }),
+            proto::frame::Body::FlushBubblesRequest(Default::default()),
+            proto::frame::Body::AppVersionRequest(Default::default()),
+            proto::frame::Body::CanvasOverviewRequest(proto::CanvasOverviewRequest {
+                w: 800,
+                h: 600,
+                action: proto::CanvasAction::CanvasCurrent as i32,
+            }),
+            proto::frame::Body::BackupCommandRequest(proto::BackupCommandRequest {
+                command: proto::BackupCommand::BackupNow as i32,
+            }),
+            proto::frame::Body::ChatLoginRequest(Default::default()),
+            proto::frame::Body::ExportPdfRequest(Default::default()),
+            proto::frame::Body::CheckUpdateRequest(Default::default()),
+            proto::frame::Body::NasBackupRequest(Default::default()),
+            proto::frame::Body::ApplyUpdateRequest(Default::default()),
+            proto::frame::Body::DownloadUpdateRequest(Default::default()),
+            proto::frame::Body::CancelDownloadRequest(Default::default()),
+            proto::frame::Body::UiConfigRequest(proto::UiConfigRequest {
+                panel_protocol_version: PROTOCOL_VERSION,
+            }),
+        ];
+        for body in bodies {
+            let mut frame = crate::frame(1);
+            frame.body = Some(body);
+            assert!(
+                panel_input_from_frame(frame).is_ok(),
+                "面板请求缺少解码分支"
+            );
+        }
+    }
+
+    #[test]
+    fn magic_only_primes_decoder() {
+        // process_download_update 在下载中新建解码器"偷看"取消帧: 连接开头的
+        // magic 已被主解码器吃掉, 新解码器必须先单独喂 magic 才能解后续帧。
+        let mut decoder = PanelDecoder::new();
+        assert!(decoder.feed(PB_MAGIC).unwrap().is_empty());
+
+        let mut frame = crate::frame(5);
+        frame.body = Some(crate::proto::frame::Body::CancelDownloadRequest(
+            crate::proto::CancelDownloadRequest {},
+        ));
+        let inputs = decoder.feed(&crate::encode_frame(&frame)).unwrap();
+        assert!(matches!(inputs.first(), Some(PanelInput::CancelDownload)));
     }
 
     #[test]

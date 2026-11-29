@@ -28,6 +28,11 @@
     可被 flutter attach;默认 Release 是 AOT)
 - **Rust/整体构建**:`cargo build`(build.rs 会自动:swiftc 编译 macOS Swift 原生层 →
   fvm 构建 Flutter macos-framework → 链接);运行:`cargo run`
+- **protoc(prost/tonic 生成代码的依赖)**:`chat/build.rs` 与
+  `crates/glaspen-ipc/build.rs` 需要它;缺了会报 `Could not find protoc`。
+  macOS 用 `brew install protobuf`;Windows 本机没有全局安装时,把 protoc 解压到
+  `.tools/protoc/`(gitignore 已忽略),再在不入库的 `.cargo/config.toml` 写
+  `[env] PROTOC = { value = ".tools/protoc/bin/protoc.exe", relative = true }`。
 - **测试**:`cargo test`(根壳 + core + windows)、
   `cargo test --workspace --exclude glaspen2_installer`(全可移植仓)、
   `cargo test -p glaspen-chat`(聊天协议层)

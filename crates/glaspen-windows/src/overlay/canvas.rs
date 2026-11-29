@@ -455,7 +455,9 @@ impl OverlayCanvas {
         }
     }
 
-    /// 全屏刷新(清屏后用)
+    /// 全屏提交(把当前像素缓冲合成到屏幕)。**只在内容画完后调用一次**:
+    /// 中途提交(旧 clear()/set_bg_alpha() 里的 present)会让平移/缩放时每帧
+    /// 先闪一帧空白再显示内容(用户报的"移动画布时涂鸦闪烁")。
     fn present_all(&self) {
         let dirty = RECT {
             left: 0,
@@ -466,12 +468,12 @@ impl OverlayCanvas {
         self.present_rect(&dirty);
     }
 
+    /// 清空画布像素(纯缓冲操作, **不提交**; 调用方画完后统一 present_all)。
     fn clear(&mut self) {
         unsafe {
             let n = (self.w as usize) * (self.h as usize) * 4;
             std::slice::from_raw_parts_mut(self.bits, n).fill(0);
         }
-        self.present_all();
     }
 
     /// 绘制网格线(几何唯一来源 = core `grid::compute»;本函数只做像素样式)。
@@ -535,6 +537,8 @@ impl OverlayCanvas {
     /// 设置背景像素 alpha(只改完全透明的像素,保留笔迹及其软边抗锯齿像素):
     ///  a=0  → 整窗真正透明,系统视为不可见,输入穿透到下层
     ///  a>=2 → 肉眼几乎不可见,但窗口可命中,拦截笔/鼠标输入
+    ///
+    /// 纯像素操作, **不提交**; 调用方负责在画完后统一 present_all。
     fn set_bg_alpha(&mut self, a: u8) {
         unsafe {
             let n = (self.w as usize) * (self.h as usize);
@@ -546,7 +550,6 @@ impl OverlayCanvas {
                 }
             }
         }
-        self.present_all();
     }
 
     /// 读取整个画布的像素副本(用于保存导出;BGRA 预乘)

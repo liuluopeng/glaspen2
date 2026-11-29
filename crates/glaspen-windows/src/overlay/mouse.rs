@@ -1,9 +1,9 @@
-use glaspen_core::camera::Camera;
 // ── 鼠标 Raw Input: 无限画布镜头(拖动平移 + 滚轮缩放) ──
-// 行为对齐 macOS run.m 的事件 tap:
-//   - 修饰键 = 对应动作的 chord 修饰键(平移用 canvas_pan_up, 缩放用
-//     canvas_zoom_in; 默认 Ctrl+Alt), 且要求**恰好**是这套修饰键
-//     (macOS 用 (smods & relevant) == cameraMods 的相等比较);
+// 行为对齐 macOS run.m 的事件 tap, 但修饰键是**固定 Ctrl+Alt**(v10 起):
+//   - 与 macOS 的 ⌃⌥ 同物理位置; 不含 Win(不响应系统/其它软件)、不含 Shift
+//     (不碰输入法切换);
+//   - 键盘镜头动作默认不绑定(每个用户可用的组合不同, 由面板自选), 鼠标手势
+//     不跟随键盘键;
 //   - Ctrl+Alt + 左键拖动 = 临时抓手, 内容跟随鼠标(手型拖动);
 //   - 滚轮缩放以鼠标位置为锚, 缩放上下限与提示同 macOS;
 //   - 书写中 / 非无限画布 / 涂鸦停用 → 全部忽略, 事件透传。
@@ -37,37 +37,16 @@ fn mods_match_exact(mask: u32) -> bool {
     mask != 0 && current_mod_mask() == mask
 }
 
-fn camera_pan_mods() -> u32 {
-    modifier_mask_for("canvas_pan_up")
-}
+/// 无限画布鼠标手势(左键拖动平移 / 滚轮缩放)的修饰键: **固定 Ctrl+Alt**。
+///
+/// 选它是因为: 与 macOS 的 ⌃⌥ 同物理位置; 不含 Win(不会响应系统/其它软件),
+/// 不含 Shift(不碰输入法切换)。键盘镜头动作默认不绑定(每个用户可用的组合
+/// 不同, 由面板自选), 鼠标手势不跟随键盘键 —— 改键不会把拖动手势弄丢。
+const CAMERA_GESTURE_MODS: u32 = MOD_CONTROL.0 as u32 | MOD_ALT.0 as u32;
 
-fn camera_zoom_mods() -> u32 {
-    modifier_mask_for("canvas_zoom_in")
-}
-
-/// 镜头手势(抓手拖动 / 滚轮缩放)用的修饰键掩码: **固定取主组合家族
-/// (Win+Alt)**, 不取被降级的 Alt+Shift —— Alt+Shift 是 Windows 语言切换热键,
-/// 按住拖/滚会切输入法。个别镜头键被别人占用时只降级键盘键, 鼠标手势仍用
-/// 主组合家族; 若用户把每个镜头键都改得没有主组合了, 再退回缩放键的掩码。
-fn camera_gesture_mods() -> u32 {
-    for action in [
-        "canvas_zoom_in",
-        "canvas_pan_up",
-        "canvas_pan_left",
-        "canvas_pan_right",
-        "canvas_pan_down",
-        "canvas_zoom_out",
-    ] {
-        if crate::overlay::effective_chord(action).starts_with("cmd+alt+") {
-            return modifier_mask_for(action);
-        }
-    }
-    camera_zoom_mods()
-}
-
-/// 镜头手势判定: 修饰键恰好等于手势掩码(与 macOS 一样, 多按不算)。
+/// 镜头手势判定: 修饰键恰好等于 Ctrl+Alt(与 macOS 一样, 多按不算)。
 fn camera_mods_match() -> bool {
-    mods_match_exact(camera_gesture_mods())
+    mods_match_exact(CAMERA_GESTURE_MODS)
 }
 
 /// 镜头操作可用条件(macOS: g_infinite_canvas && g_enabled && !g_stroke_active)
@@ -104,10 +83,7 @@ fn cancel_camera_drag(state: &mut OverlayState) {
 
 /// 修饰键释放时还原穿透(键盘 raw input 的 key-up 分支调用)
 fn camera_mods_maybe_released(state: &mut OverlayState) {
-    if state.camera_blocked
-        && !state.camera_dragging
-        && !mods_match_exact(camera_pan_mods())
-    {
+    if state.camera_blocked && !state.camera_dragging && !camera_mods_match() {
         set_input_blocking(state.canvas.hwnd, false, "camera-mods-up");
         state.camera_blocked = false;
     }
@@ -115,7 +91,7 @@ fn camera_mods_maybe_released(state: &mut OverlayState) {
 
 /// 镜头修饰键当前是否按着(看门狗线程用它兜底释放拦截; 不碰 OverlayState)
 pub(crate) fn camera_mods_held_now() -> bool {
-    mods_match_exact(camera_pan_mods()) || mods_match_exact(camera_zoom_mods())
+    camera_mods_match()
 }
 
 /// 处理鼠标 Raw Input:镜头拖动平移 / 滚轮缩放;其余鼠标输入忽略透传。
@@ -199,7 +175,7 @@ unsafe fn handle_mouse_raw(buf: &[u64], state: &mut OverlayState) -> bool {
         return false;
     }
 
-    // ── 4. 滚轮缩放(修饰键跟随「自由涂鸦: 放大」; 以光标为锚) ──
+    // ── 4. 滚轮缩放(Ctrl+Alt+滚轮; 以光标为锚) ──
     if (btn_flags & RI_MOUSE_WHEEL as u16) == 0 {
         return false; // 非滚轮(移动/按键)全部忽略
     }
