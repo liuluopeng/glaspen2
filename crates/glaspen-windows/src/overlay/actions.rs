@@ -336,6 +336,7 @@ fn clear_screen(state: &mut OverlayState) {
     state.canvas
         .draw_grid(state.draw.show_grid, state.draw.grid_divider);
     state.canvas.set_bg_alpha(BG_BLOCK);
+    state.canvas.present_all();
     let created = glaspen_core::export::glaspen2_clear_strokes(state.canvas.w, state.canvas.h);
     if created == 0 {
         // 当前页从未涂鸦:不能连续创建空白画布(macOS 同款提示)
