@@ -101,10 +101,10 @@ Settings · Notebook · Free doodle"]
 | Open settings | `⌘ + ⌃ + D` | `Ctrl + Alt + D` |
 | Quit completely | `⌘ + ⌃ + ⇧ + Q` | `Ctrl + Alt + Shift + Q` |
 | Quick GIF recording (hold) | `⌘ + ⌃ + R` | `Ctrl + Alt + R` (hold) |
-| Infinite canvas: pan (four directions) | `⌃⌥ + W / A / S / D` | `Win + Alt + W / A / S / D` |
-| Infinite canvas: mouse pan | `⌃⌥ + left-drag` | `Win + Alt + left-drag` |
-| Infinite canvas: keyboard zoom | `⌃⌥ + Z / X` | `Win + Alt + Z / X` |
-| Infinite canvas: zoom (cursor anchored) | `⌃⌥ + scroll` | `Win + Alt + scroll` |
+| Infinite canvas: pan (four directions) | `⌃⌥ + W / A / S / D` | `Win + Ctrl + W / A / S / D` |
+| Infinite canvas: mouse pan | `⌃⌥ + left-drag` | `Win + Ctrl + left-drag` |
+| Infinite canvas: keyboard zoom | `⌃⌥ + Z / X` | `Win + Ctrl + Z / X` |
+| Infinite canvas: zoom (cursor anchored) | `⌃⌥ + scroll` | `Win + Ctrl + scroll` |
 
 On macOS only the core actions and the free-doodle camera keys are bound by
 default. **Windows binds every action**: ethereal `Ctrl+Alt+X`, free doodle
@@ -122,11 +122,12 @@ Quit is `⌘⌃⇧Q` on macOS (`⌘⌃Q` is the system lock screen, so it cannot
 and `Ctrl+Alt+Shift+Q` on Windows. Windows defaults use two families: core/toggle
 actions = `Ctrl+Alt+letter` (Z/`/1/V, D settings, ⇧Q quit, C clear, G export,
 S copy, B glass, X ethereal, I free doodle, ⇧C color, ⇧T width) and camera/zoom =
-`Win+Alt+W/A/S/D` plus `X` zoom-in / `Z` zoom-out. If any `Win+Alt` chord is taken
-by another app (W/D commonly are), the **whole camera family** falls back to
-`Alt+Shift` + that same key only (the rest stay Win+Alt; no 4-key chords), and the
-mouse pan/wheel gestures always use `Win+Alt` (never the language-switching
-`Alt+Shift`). The panel shows the effective chords.
+`Win+Ctrl+W/A/S/D` plus `X` zoom-in / `Z` zoom-out. If any `Win+Ctrl` chord is
+taken by the system or another app (`Win+Ctrl+D` is the Windows virtual-desktop
+shortcut; `Win+Ctrl+S/D` were also taken on our test machine), **only that one key**
+falls back to `Alt+Shift` + the same key (the rest stay Win+Ctrl; no 4-key chords),
+and the mouse pan/wheel gestures always use the `Win+Ctrl` mask (never the
+language-switching `Alt+Shift`). The panel shows the effective chords.
 Quitting flushes queued stroke points, checkpoints
 the WAL and also terminates the settings-panel process (a separate process on
 Windows), so nothing is left behind for the next launch to clean up.
