@@ -290,12 +290,22 @@ fn build_effective_saved(saved: &HashMap<String, String>) -> Vec<(&'static str, 
     out
 }
 
+/// 按住类固定热键的修饰位: Ctrl+Alt, **必须带 MOD_NOREPEAT**。
+///
+/// 不带 NOREPEAT 时按住 Ctrl+Alt+R 会按键盘自动重复率(~90ms)持续投递
+/// WM_HOTKEY; 每次 dispatch 都会走 `recording_start` → `finish_active_stroke`,
+/// 把正在写的一笔切碎, 录出的 GIF 断连(macOS 侧对应 R275/R277 的
+/// `route_keyboard` is_repeat 过滤/消费)。回归测试见
+/// `fixed_hotkeys_suppress_autorepeat`。
+const FIXED_HOTKEY_MODS: HOT_KEY_MODIFIERS =
+    HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
+
 /// 固定热键: R 按住录 GIF 永远注册; 2/3 只在手写消息集成开启时
 /// 注册 —— 集成关必须直通前台(AGENTS 铁律: 关 = ⌘⌃2/⌘⌃3 热键直通不劫持),
 /// RegisterHotKey 注册即吞键, dispatch 里再判断是来不及的。
 /// (退出走可配置动作表的 "quit", 不再在这里重复注册。)
 fn register_fixed(hwnd: HWND, chat_integration: bool) {
-    let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0);
+    let mods = FIXED_HOTKEY_MODS;
     let mut keys = vec![(HOTKEY_ID_GIF, b'R' as u32)];
     if chat_integration {
         keys.push((HOTKEY_ID_DRAFT, b'2' as u32));
@@ -861,6 +871,17 @@ mod tests {
             .unwrap_or_else(|| panic!("动作表里没有 {action}"))
             .1
             .clone()
+    }
+
+    /// 按住类固定热键(R/2/3)必须是 Ctrl+Alt + MOD_NOREPEAT: 少了 NOREPEAT
+    /// 按住热键时 WM_HOTKEY 会按 ~90ms 重复, 每次都会 finish_active_stroke,
+    /// 把正在写的笔画切碎, 录出的 GIF 断连。
+    #[test]
+    fn fixed_hotkeys_suppress_autorepeat() {
+        let bits = FIXED_HOTKEY_MODS.0;
+        assert_ne!(bits & MOD_NOREPEAT.0, 0, "固定热键必须带 MOD_NOREPEAT");
+        assert_ne!(bits & MOD_CONTROL.0, 0);
+        assert_ne!(bits & MOD_ALT.0, 0);
     }
 
     /// v9 默认: **所有动作都有键**。核心/开关 = Ctrl+Alt+字母,
