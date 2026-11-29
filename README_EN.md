@@ -101,33 +101,36 @@ Settings · Notebook · Free doodle"]
 | Open settings | `⌘ + ⌃ + D` | `Ctrl + Alt + D` |
 | Quit completely | `⌘ + ⌃ + ⇧ + Q` | `Ctrl + Alt + Shift + Q` |
 | Quick GIF recording (hold) | `⌘ + ⌃ + R` | `Ctrl + Alt + R` (hold) |
-| Infinite canvas: pan (four directions) | `⌃⌥ + W / A / S / D` | `Win + Ctrl + W / A / S / D` |
-| Infinite canvas: mouse pan | `⌃⌥ + left-drag` | `Win + Ctrl + left-drag` |
-| Infinite canvas: keyboard zoom | `⌃⌥ + Z / X` | `Win + Ctrl + Z / X` |
-| Infinite canvas: zoom (cursor anchored) | `⌃⌥ + scroll` | `Win + Ctrl + scroll` |
+| Infinite canvas: pan (four directions) | `⌃⌥ + W / A / S / D` | unbound by default (pick your own) |
+| Infinite canvas: mouse pan | `⌃⌥ + left-drag` | `Ctrl + Alt + left-drag` |
+| Infinite canvas: keyboard zoom | `⌃⌥ + Z / X` | unbound by default (pick your own) |
+| Infinite canvas: zoom (cursor anchored) | `⌃⌥ + scroll` | `Ctrl + Alt + scroll` |
 
 On macOS only the core actions and the free-doodle camera keys are bound by
-default. **Windows binds every action**: ethereal `Ctrl+Alt+X`, free doodle
-`Ctrl+Alt+I`, clear `Ctrl+Alt+C`, export `Ctrl+Alt+G`, copy SVG `Ctrl+Alt+S`,
-frosted glass `Ctrl+Alt+B`, color swap `Ctrl+Alt+Shift+C`, width swap
-`Ctrl+Alt+T`.
+default. **Windows binds every action except the infinite-canvas camera key
+chords** (those are unbound by default because the combos available on each
+machine differ — bind your own in Settings → Shortcuts): ethereal `Ctrl+Alt+X`,
+free doodle `Ctrl+Alt+I`, clear `Ctrl+Alt+C`, export `Ctrl+Alt+G`, copy SVG
+`Ctrl+Alt+S`, frosted glass `Ctrl+Alt+B`, color swap `Ctrl+Alt+Shift+C`,
+width swap `Ctrl+Alt+T`.
 
 Windows uses the same configurable shortcut system: Settings → More settings →
 Shortcuts lets you record / clear / reset each action, and the on-screen keyboard
 highlights the keys currently in use. Defaults are the Windows chords in the table
-above; global hotkeys are suspended while recording, and the scroll-wheel zoom
-modifiers follow the Zoom-in action after rebinding.
+above; global hotkeys are suspended while recording. The mouse gestures
+(drag / scroll) are fixed to `Ctrl+Alt` and are not affected by rebinding.
 
 Quit is `⌘⌃⇧Q` on macOS (`⌘⌃Q` is the system lock screen, so it cannot be used)
-and `Ctrl+Alt+Shift+Q` on Windows. Windows defaults use two families: core/toggle
+and `Ctrl+Alt+Shift+Q` on Windows. Windows defaults use two groups: core/toggle
 actions = `Ctrl+Alt+letter` (Z/`/1/V, D settings, ⇧Q quit, C clear, G export,
-S copy, B glass, X ethereal, I free doodle, ⇧C color, ⇧T width) and camera/zoom =
-`Win+Ctrl+W/A/S/D` plus `X` zoom-in / `Z` zoom-out. If any `Win+Ctrl` chord is
-taken by the system or another app (`Win+Ctrl+D` is the Windows virtual-desktop
-shortcut; `Win+Ctrl+S/D` were also taken on our test machine), **only that one key**
-falls back to `Alt+Shift` + the same key (the rest stay Win+Ctrl; no 4-key chords),
-and the mouse pan/wheel gestures always use the `Win+Ctrl` mask (never the
-language-switching `Alt+Shift`). The panel shows the effective chords.
+S copy, B glass, X ethereal, I free doodle, ⇧C color, ⇧T width); **the infinite-canvas
+camera key chords are unbound by default** — the combos available differ per
+machine, so bind your own in Settings → Shortcuts. **The mouse gestures are fixed
+to `Ctrl+Alt`**: `Ctrl+Alt + left-drag` pans and `Ctrl+Alt + scroll` zooms, the
+same physical modifiers as macOS `⌃⌥`. No Win (so it does not trigger the system
+or other apps) and no Shift (so it never switches the input method); the gestures
+only work in free-doodle mode while not drawing, and are not affected by
+rebinding.
 Quitting flushes queued stroke points, checkpoints
 the WAL and also terminates the settings-panel process (a separate process on
 Windows), so nothing is left behind for the next launch to clean up.

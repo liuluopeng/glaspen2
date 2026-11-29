@@ -28,7 +28,8 @@ pub struct ActionDef {
     pub id: &'static str,
     /// macOS 默认 chord; 空串 = 默认不绑定。
     pub mac_default: &'static str,
-    /// Windows 默认 chord; 空串 = 默认不绑定(当前约定: 全部动作都有默认键)。
+    /// Windows 默认 chord; 空串 = 默认不绑定。当前只有 6 个无限画布镜头动作
+    /// 默认不绑定(每个用户可用的组合不同, 由面板自选); 鼠标手势固定 Ctrl+Alt。
     pub win_default: &'static str,
     /// Windows 没有菜单栏/托盘, 这两个动作必须始终有键, 面板禁止解绑。
     pub win_force_bound: bool,
@@ -80,37 +81,37 @@ pub const ACTIONS: &[ActionDef] = &[
     ActionDef {
         id: "canvas_pan_left",
         mac_default: "ctrl+alt+A",
-        win_default: "cmd+ctrl+A",
+        win_default: "",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_pan_right",
         mac_default: "ctrl+alt+D",
-        win_default: "cmd+ctrl+D",
+        win_default: "",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_pan_up",
         mac_default: "ctrl+alt+W",
-        win_default: "cmd+ctrl+W",
+        win_default: "",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_pan_down",
         mac_default: "ctrl+alt+S",
-        win_default: "cmd+ctrl+S",
+        win_default: "",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_zoom_in",
         mac_default: "ctrl+alt+X",
-        win_default: "cmd+ctrl+X",
+        win_default: "",
         win_force_bound: false,
     },
     ActionDef {
         id: "canvas_zoom_out",
         mac_default: "ctrl+alt+Z",
-        win_default: "cmd+ctrl+Z",
+        win_default: "",
         win_force_bound: false,
     },
     ActionDef {
@@ -435,11 +436,20 @@ mod tests {
         for a in ACTIONS {
             assert!(!a.id.is_empty());
             assert!(ids.insert(a.id), "动作 id 重复: {}", a.id);
-            assert!(
-                !a.win_default.is_empty(),
-                "Windows 约定所有动作都有默认键: {}",
-                a.id
-            );
+            // Windows 上无限画布镜头动作默认不绑定(用户自选), 其余动作都有默认键。
+            if a.id.starts_with("canvas_") {
+                assert!(
+                    a.win_default.is_empty(),
+                    "镜头动作 Windows 默认应为未绑定: {}",
+                    a.id
+                );
+            } else {
+                assert!(
+                    !a.win_default.is_empty(),
+                    "Windows 非镜头动作应有默认键: {}",
+                    a.id
+                );
+            }
             for chord in [a.mac_default, a.win_default] {
                 if chord.is_empty() {
                     continue;

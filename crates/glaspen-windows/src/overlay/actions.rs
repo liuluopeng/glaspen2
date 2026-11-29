@@ -914,7 +914,7 @@ unsafe fn handle_keyboard_raw(buf: &[u64], state: &mut OverlayState) {
         && state.draw.enabled
         && !state.in_stroke()
         && !state.camera_blocked
-        && (mods_match_exact(camera_pan_mods()) || mods_match_exact(camera_zoom_mods()))
+        && camera_mods_match()
     {
         set_input_blocking(state.canvas.hwnd, true, "camera-mods");
         state.camera_blocked = true;
