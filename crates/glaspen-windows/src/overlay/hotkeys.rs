@@ -18,7 +18,6 @@
 // 面板保存的是 action → chord 的完整表。
 
 use glaspen_core::action_effect::{effect_for_action, ActionEffect, CameraDir, ZoomDir};
-use glaspen_core::camera::Camera;
 use glaspen_core::ui;
 
 /// 本壳只跑 Windows; core 的 UI schema 按平台分列。
