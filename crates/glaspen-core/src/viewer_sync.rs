@@ -141,7 +141,13 @@ fn post_json(url: &str, token: &str, payload: &Value) -> Result<Value, String> {
         .header("Authorization", format!("Bearer {token}"))
         .header("Content-Type", "application/json")
         .send(ureq::SendBody::from_reader(&mut cur))
-        .map_err(|e| format!("POST {url} 失败: {e}"))?;
+        .map_err(|e| {
+            if let ureq::Error::StatusCode(401) | ureq::Error::StatusCode(403) = &e {
+                // 涂鸦身份 token 过期/被登出：清缓存，下一轮重新登录
+                glaspen_chat::auth::invalidate();
+            }
+            format!("POST {url} 失败: {e}")
+        })?;
     let text = resp
         .body_mut()
         .read_to_string()
