@@ -1,5 +1,13 @@
 # NAS 备份契约(glaspen2 ↔ nas/axum)
 
+> **2026-11-30 起已改为笔迹数字孪生同步（推荐）**
+> - 设置「笔迹数字孪生」按钮/后台每秒同步：复用「涂鸦身份」JWT 调
+>   `POST {nas_url | chat_api_base}/api/glaspen/view/sync`，按页/画布推
+>   strokes/points；axum 写 PG 镜像表（101 迁移）。
+> - **本地 SQLite 快照/导出方式不变**，仍是唯一源；不再向 axum 上传整库
+>   SQLite 文件，也不再依赖 NAS 落盘。
+> - 下文“文件上传契约”仅作为历史/旧客户端兼容说明保留。
+
 glaspen2 把**整库 SQLite 一致性快照**(`VACUUM INTO`,含全部笔迹/无限画布/
 设置/缩略图)推送到 NAS 上的 axum 服务。传输形态 = **文件**;Postgres 只做
 登记,不存笔迹行。NAS 侧代码是薄接收端:收文件、落盘、插登记行——不解析

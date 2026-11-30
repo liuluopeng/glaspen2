@@ -1808,6 +1808,63 @@ mod platform {
         }
     }
 
+    /// 数字孪生 viewer：库是否已初始化
+    pub fn is_ready() -> bool {
+        DB.get().is_some()
+    }
+
+    /// 数字孪生 viewer：所有活页（含空页/软删过滤）。
+    /// 返回 (id, screen_w, screen_h, order_index, created_at, edited, stroke_count)。
+    pub async fn viewer_pages() -> Vec<(i64, i32, i32, i64, f64, i64, i64, i64)> {
+        let pool = match DB.get() {
+            Some(p) => p,
+            None => return Vec::new(),
+        };
+        sqlx::query_as(
+            "SELECT s.id, s.screen_w, s.screen_h, s.order_index, s.created_at, s.edited, \
+                    (SELECT count(*) FROM strokes st \
+                      WHERE st.screen_id = s.id AND st.deleted_at IS NULL) AS stroke_count, \
+                    (SELECT COALESCE(max(st.id), 0) FROM strokes st \
+                      WHERE st.screen_id = s.id AND st.deleted_at IS NULL) AS max_stroke_id \
+             FROM screens s WHERE s.deleted_at IS NULL ORDER BY s.order_index, s.id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+    }
+
+    /// 数字孪生 viewer：单页元数据。
+    pub async fn viewer_page(screen_id: i64) -> Option<(i64, i32, i32, i64, f64, i64, i64, i64)> {
+        let pool = DB.get()?;
+        sqlx::query_as(
+            "SELECT s.id, s.screen_w, s.screen_h, s.order_index, s.created_at, s.edited, \
+                    (SELECT count(*) FROM strokes st \
+                      WHERE st.screen_id = s.id AND st.deleted_at IS NULL) AS stroke_count, \
+                    (SELECT COALESCE(max(st.id), 0) FROM strokes st \
+                      WHERE st.screen_id = s.id AND st.deleted_at IS NULL) AS max_stroke_id \
+             FROM screens s WHERE s.id = ?1 AND s.deleted_at IS NULL",
+        )
+        .bind(screen_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// 无限画布版本：用于数字孪生判断是否有新增/删除笔迹。
+    pub async fn infinite_stroke_version() -> (i64, i64) {
+        let pool = match DB.get() {
+            Some(p) => p,
+            None => return (0, 0),
+        };
+        sqlx::query_as(
+            "SELECT count(*), COALESCE(max(id), 0) FROM infinite_strokes WHERE deleted_at IS NULL",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or((0, 0))
+    }
+
     pub async fn list_screens() -> Vec<(i64, i32, i32)> {
         let pool = match DB.get() {
             Some(p) => p,

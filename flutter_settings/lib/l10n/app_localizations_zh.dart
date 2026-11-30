@@ -538,26 +538,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get refreshBubbles => '刷新';
 
   @override
-  String get nasBackup => 'NAS 备份';
+  String get nasBackup => '笔迹数字孪生';
 
   @override
-  String get nasBackupUrl => 'NAS 地址';
+  String get nasBackupUrl => '同步服务器地址';
 
   @override
   String get nasUrlExample => 'http://192.168.1.10:8080';
 
   @override
-  String get nasBackupNow => '立即备份到 NAS';
+  String get nasBackupNow => '立即全量同步';
 
   @override
   String get nasBackupSub =>
-      '整库快照推送到 NAS 的 axum 服务(文件落盘 + Postgres 登记);留空 = 关闭';
+      '把活页本/无限画布笔迹持续同步到 axum（PG 镜像）；留空则用涂鸦身份地址。本地 SQLite 备份不受影响';
 
   @override
-  String get nasBackupDone => '已备份到 NAS';
+  String get nasBackupDone => '已同步笔迹';
 
   @override
-  String get nasBackupFailed => 'NAS 备份失败';
+  String get nasBackupFailed => '笔迹同步失败';
 
   @override
   String get bubbleAutoNewPage => '写完自动新建一页';

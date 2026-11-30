@@ -551,26 +551,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get refreshBubbles => 'Refresh';
 
   @override
-  String get nasBackup => 'NAS backup';
+  String get nasBackup => 'Ink digital twin';
 
   @override
-  String get nasBackupUrl => 'NAS address';
+  String get nasBackupUrl => 'Sync server';
 
   @override
   String get nasUrlExample => 'http://192.168.1.10:8080';
 
   @override
-  String get nasBackupNow => 'Back up to NAS now';
+  String get nasBackupNow => 'Full sync now';
 
   @override
   String get nasBackupSub =>
-      'Pushes a whole-database snapshot to the axum service on your NAS (file on disk + Postgres registry). Leave empty to disable';
+      'Continuously syncs notebook/infinite-canvas ink to axum (PG mirror); empty = use doodle-identity base. Local SQLite backup is unchanged';
 
   @override
-  String get nasBackupDone => 'Backed up to NAS';
+  String get nasBackupDone => 'Ink synced';
 
   @override
-  String get nasBackupFailed => 'NAS backup failed';
+  String get nasBackupFailed => 'Ink sync failed';
 
   @override
   String get bubbleAutoNewPage => 'Auto new page after a message';
