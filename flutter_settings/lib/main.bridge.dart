@@ -30,7 +30,7 @@ abstract class SettingsBridge {
   /// schema 见 crates/glaspen-core/src/ui.rs;macOS 走 FRB,Windows 走管道。
   Future<Map<String, dynamic>> uiConfig();
   /// 「气泡消息」tab: 全部已完结消息的 JSON(分段规则见 core export/bubbles.rs)
-  Future<String> getBubbles();
+  Future<Map<String, dynamic>> getBubbles();
   /// 把进行中的段强制结为一条消息(打开气泡 tab 时调用)
   Future<void> flushBubbles();
   Future<void> setSetting(String key, dynamic value);
@@ -188,10 +188,12 @@ class _FrbBridge extends SettingsBridge {
   }
 
   @override
-  Future<String> getBubbles() async {
+  Future<Map<String, dynamic>> getBubbles() async {
     await _init();
     final msg = decodePanelMessage(await rust.bubbleMessages());
-    return jsonEncode(msg.data);
+    return msg.data is Map
+        ? Map<String, dynamic>.from(msg.data as Map)
+        : <String, dynamic>{};
   }
 
   @override
@@ -1006,10 +1008,10 @@ class _NamedPipeBridge extends SettingsBridge {
   }
 
   @override
-  Future<String> getBubbles() async {
-    if (!_connected) return '{"messages":[]}';
+  Future<Map<String, dynamic>> getBubbles() async {
+    if (!_connected) return <String, dynamic>{'messages': []};
     final r = await _requestTyped(encodeGetBubblesRequest);
-    return jsonEncode(r);
+    return Map<String, dynamic>.from(r);
   }
 
   @override

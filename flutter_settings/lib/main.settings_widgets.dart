@@ -448,9 +448,8 @@ extension _SettingsWidgetsUi on _SettingsPageState {
     try {
       // 先把进行中的段结为消息, 再拉全部
       await _bridge.flushBubbles();
-      final s = await _bridge.getBubbles();
+      final v = await _bridge.getBubbles();
       if (!mounted) return;
-      final v = jsonDecode(s) as Map<String, dynamic>;
       setState(() =>
           _bubbleMsgs = (v['messages'] as List).cast<Map<String, dynamic>>());
       // 自动重播: 进 tab(或手动刷新)后最新一条自动写一遍

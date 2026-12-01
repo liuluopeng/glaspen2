@@ -10,7 +10,7 @@ part of 'main.dart';
 // 平台的应用支持目录。写入失败只 debugPrint, 不影响面板功能。
 
 /// 上次停留的 tab 记录文件名。
-const String _panelStateFileName = 'panel_state.json';
+const String _panelStateFileName = 'panel_state.txt';
 
 File? _panelStateFile() {
   final dir = panelStateDirPath();
@@ -25,7 +25,7 @@ void _savePanelTab(int index) {
   unawaited(() async {
     try {
       await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode({'tab': index}));
+      await file.writeAsString('$index');
     } catch (e) {
       debugPrint('[PanelState] write failed: $e');
     }
@@ -39,9 +39,9 @@ extension _PanelTabUi on _SettingsPageState {
     final file = _panelStateFile();
     if (file != null && file.existsSync()) {
       try {
-        final decoded = jsonDecode(file.readAsStringSync());
-        if (decoded is Map && decoded['tab'] is int) {
-          _savedTabIndex = decoded['tab'] as int;
+        final decoded = int.tryParse(file.readAsStringSync().trim());
+        if (decoded != null) {
+          _savedTabIndex = decoded;
         }
       } catch (e) {
         debugPrint('[PanelState] read failed: $e');
