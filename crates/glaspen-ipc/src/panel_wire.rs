@@ -59,7 +59,7 @@ pub enum PanelInput {
     SetSetting {
         request_id: u64,
         key: String,
-        value: serde_json::Value,
+        value: crate::proto::SettingValue,
     },
     ListPages {
         request_id: u64,
@@ -144,11 +144,7 @@ fn panel_input_from_frame(frame: Frame) -> Result<PanelInput, FrameError> {
         Some(crate::proto::frame::Body::SetSetting(req)) => Ok(PanelInput::SetSetting {
             request_id: frame.request_id,
             key: req.key,
-            value: req
-                .value
-                .as_ref()
-                .map(crate::setting_value_to_json)
-                .unwrap_or(serde_json::Value::Null),
+            value: req.value.unwrap_or_default(),
         }),
         Some(crate::proto::frame::Body::ListPagesRequest(_)) => Ok(PanelInput::ListPages {
             request_id: frame.request_id,

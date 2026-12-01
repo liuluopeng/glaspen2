@@ -28,6 +28,8 @@
 //! 两端现行规则若有差异,都写在对应分支/钳制注释里;钳制一律复用
 //! `presets::clamp_setting_*` 的表,不在本文件另写数字。
 
+use glaspen_ipc::proto::SettingValue;
+use glaspen_ipc::proto::setting_value::Value as Pv;
 use serde_json::{Value, json};
 
 /// 一次 setSetting 对应的、已解析/已钳制的平台无关副作用。
@@ -110,7 +112,7 @@ pub enum SettingEffect {
     /// 面板键 `shortcuts`:整张 action → chord 表,始终是 JSON **对象**
     /// (`serde_json::Value::Object`;面板可能发对象,也可能发"装着 JSON 的字符串")。
     /// 规范化/补默认/挡冲突仍在两端现有实现里,本层只做解析。
-    Shortcuts(Value),
+    Shortcuts(std::collections::BTreeMap<String, String>),
     /// 面板键 `showBubbleTab`:「气泡消息」tab 显隐。
     ShowBubbleTab(bool),
     /// 面板键 `showFreeCanvas`:「自由涂鸦」tab 显隐。
@@ -141,7 +143,7 @@ pub enum SettingEffect {
 ///
 /// 宽容规则见各 `parse_*` 函数:面板历史上出现过 bool/0/1/"true"/"false"/
 /// 数字字符串等形态,这里统一收口。
-pub fn effect_for(key: &str, value: &Value) -> Result<SettingEffect, String> {
+pub fn effect_for(key: &str, value: &SettingValue) -> Result<SettingEffect, String> {
     // 控制型 key:面板 setSetting 通道里的"非持久化动作",不在 SETTINGS 登记表
     // (不是设置项、不进快照),但两端 setSetting 都处理,所以也在这里单源解析。
     match key {
@@ -450,19 +452,12 @@ pub fn db_string(effect: &SettingEffect) -> Option<String> {
 /// - **空 shortcuts 表不落库**:macOS = 恢复默认并回写生效表(adapter 会补写),
 ///   Windows = 忽略该消息;这里若先写 {} 会把 Windows 旧值洗掉, 故留给 adapter。
 pub fn apply_to_db(effect: &SettingEffect) {
-    if let SettingEffect::Shortcuts(table) = effect {
-        let Some(obj) = table.as_object() else {
-            return;
-        };
-        if obj.is_empty() {
+    if let SettingEffect::Shortcuts(map) = effect {
+        if map.is_empty() {
             tracing::debug!("setSetting shortcuts 空表: 由 adapter 决定落库语义, 不在此写库");
             return;
         }
-        let map: std::collections::BTreeMap<String, String> = obj
-            .iter()
-            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-            .collect();
-        crate::runtime().block_on(crate::db::save_shortcuts(&map));
+        crate::runtime().block_on(crate::db::save_shortcuts(map));
         return;
     }
     let Some(value) = db_string(effect) else {
@@ -477,7 +472,7 @@ pub fn apply_to_db(effect: &SettingEffect) {
 ///
 /// 两端 adapter 都只调用这个函数(Windows 直接调 Rust; macOS 经 FFI
 /// glaspen2_settings_apply), 然后各自执行本平台运行时副作用。
-pub fn apply_setting(key: &str, value: &Value) -> Result<SettingEffect, String> {
+pub fn apply_setting(key: &str, value: &SettingValue) -> Result<SettingEffect, String> {
     let effect = effect_for(key, value)?;
     apply_to_db(&effect);
     Ok(effect)
@@ -487,32 +482,29 @@ pub fn apply_setting(key: &str, value: &Value) -> Result<SettingEffect, String> 
 
 /// bool:JSON bool / 0|1 数字 / "true"|"false"|"1"|"0" 字符串。
 /// (两端进来的是 JSON 标量;字符串形态来自旧面板/测试,宽进避免静默写 false。)
-fn parse_bool(key: &str, value: &Value) -> Result<bool, String> {
-    let parsed = match value {
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => match n.as_i64() {
-            Some(1) => Some(true),
-            Some(0) => Some(false),
-            _ => None,
-        },
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+fn proto_bool(value: &SettingValue) -> Option<bool> {
+    match value.value.as_ref()? {
+        Pv::BoolValue(b) => Some(*b),
+        Pv::IntValue(1) => Some(true),
+        Pv::IntValue(0) => Some(false),
+        Pv::StringValue(s) => match s.trim().to_ascii_lowercase().as_str() {
             "true" | "1" => Some(true),
             "false" | "0" => Some(false),
             _ => None,
         },
         _ => None,
-    };
-    parsed.ok_or_else(|| format!("设置 {key} 需要 bool(true/false/1/0), 收到 {value}"))
+    }
 }
 
-/// 整数:JSON 整数(含整数值的浮点) / 整数值数字字符串。
-fn parse_int(key: &str, value: &Value) -> Result<i64, String> {
-    let parsed = match value {
-        Value::Number(n) => n.as_i64().or_else(|| {
-            let f = n.as_f64()?;
-            integral_i64(f)
-        }),
-        Value::String(s) => {
+fn parse_bool(key: &str, value: &SettingValue) -> Result<bool, String> {
+    proto_bool(value).ok_or_else(|| format!("设置 {key} 需要 bool(true/false/1/0)"))
+}
+
+fn parse_int(key: &str, value: &SettingValue) -> Result<i64, String> {
+    let parsed = match value.value.as_ref() {
+        Some(Pv::IntValue(n)) => Some(*n),
+        Some(Pv::DoubleValue(f)) => integral_i64(*f),
+        Some(Pv::StringValue(s)) => {
             let s = s.trim();
             s.parse::<i64>()
                 .ok()
@@ -520,37 +512,31 @@ fn parse_int(key: &str, value: &Value) -> Result<i64, String> {
         }
         _ => None,
     };
-    parsed.ok_or_else(|| format!("设置 {key} 需要整数, 收到 {value}"))
+    parsed.ok_or_else(|| format!("设置 {key} 需要整数"))
 }
 
-/// 有限浮点整数且能放进 i64 时才返回(挡掉 1.5 / NaN / 1e300 这类值)。
 fn integral_i64(f: f64) -> Option<i64> {
     (f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64)
         .then_some(f as i64)
 }
 
-/// 浮点:JSON 数字 / 有限数字字符串。NaN/inf 一律拒绝(JSON 也表达不了)。
-fn parse_float(key: &str, value: &Value) -> Result<f64, String> {
-    let parsed = match value {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok(),
+fn parse_float(key: &str, value: &SettingValue) -> Result<f64, String> {
+    let parsed = match value.value.as_ref() {
+        Some(Pv::DoubleValue(f)) => Some(*f),
+        Some(Pv::IntValue(n)) => Some(*n as f64),
+        Some(Pv::StringValue(s)) => s.trim().parse::<f64>().ok(),
         _ => None,
     };
     match parsed {
         Some(f) if f.is_finite() => Ok(f),
-        _ => Err(format!("设置 {key} 需要有限数字, 收到 {value}")),
+        _ => Err(format!("设置 {key} 需要有限数字")),
     }
 }
 
-/// 字符串:只收 JSON 字符串。
-///
-/// 两端对"非字符串值"的旧行为不一致(macOS `%@` 会 stringify,Windows
-/// `json_get_str` 得空串);本层取最严格的"只收字符串",面板正常路径发的都是
-/// 字符串,不会改变真实行为。
-fn parse_string(key: &str, value: &Value) -> Result<String, String> {
-    match value {
-        Value::String(s) => Ok(s.clone()),
-        _ => Err(format!("设置 {key} 需要字符串, 收到 {value}")),
+fn parse_string(key: &str, value: &SettingValue) -> Result<String, String> {
+    match value.value.as_ref() {
+        Some(Pv::StringValue(s)) => Ok(s.clone()),
+        _ => Err(format!("设置 {key} 需要字符串")),
     }
 }
 
@@ -558,17 +544,12 @@ fn parse_string(key: &str, value: &Value) -> Result<String, String> {
 /// "装着 JSON 的字符串"(FRB 侧 `jsonEncode(value)` 的形状)。
 /// 统一产出 `Value::Object`;空对象的语义差异仍由 adapter 决定
 /// (macOS = 全回默认并回写生效表,Windows = 忽略,见 [apply_to_db])。
-fn parse_shortcuts(value: &Value) -> Result<Value, String> {
-    match value {
-        Value::Object(_) => Ok(value.clone()),
-        Value::String(s) => match serde_json::from_str::<Value>(s) {
-            Ok(v) if v.is_object() => Ok(v),
-            Ok(v) => Err(format!("设置 shortcuts 的字符串不是 JSON 对象: {v}")),
-            Err(e) => Err(format!("设置 shortcuts 的字符串不是合法 JSON: {e}")),
-        },
-        other => Err(format!(
-            "设置 shortcuts 需要 JSON 对象或装着 JSON 对象的字符串, 收到 {other}"
-        )),
+fn parse_shortcuts(
+    value: &SettingValue,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    match value.value.as_ref() {
+        Some(Pv::MapValue(map)) => Ok(map.values.clone().into_iter().collect()),
+        _ => Err("设置 shortcuts 需要 StringMap".to_string()),
     }
 }
 
@@ -614,6 +595,26 @@ fn clamp_int_key(key: &str, v: i64) -> i64 {
 /// 登记表里每个 key 的一个合法样例值(本模块单测与 `settings.rs` 的 D1a 覆盖闸门
 /// 共用:闸门要按"真实解析结果"取变体名, 不能另抄一份 key → 变体表)。
 #[cfg(test)]
+pub(crate) fn sample_setting_value(key: &str) -> SettingValue {
+    let value = sample_value(key);
+    let value = match value {
+        Value::Bool(b) => Pv::BoolValue(b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => Pv::IntValue(i),
+            None => Pv::DoubleValue(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(s) => Pv::StringValue(s),
+        Value::Object(obj) => Pv::MapValue(glaspen_ipc::proto::StringMap {
+            values: obj
+                .into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+                .collect(),
+        }),
+        _ => Pv::StringValue(String::new()),
+    };
+    SettingValue { value: Some(value) }
+}
+
 pub(crate) fn sample_value(key: &str) -> Value {
     match key {
         // 有白名单/区间约束的键, 给一个合法值
@@ -646,16 +647,40 @@ mod tests {
     use crate::settings::{self, SETTINGS};
     use serde_json::json;
 
+    fn sv(value: Value) -> SettingValue {
+        let value = match value {
+            Value::Bool(b) => Pv::BoolValue(b),
+            Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    Pv::IntValue(i)
+                } else {
+                    Pv::DoubleValue(n.as_f64().unwrap_or(0.0))
+                }
+            }
+            Value::String(s) => Pv::StringValue(s),
+            Value::Object(obj) => Pv::MapValue(glaspen_ipc::proto::StringMap {
+                values: obj
+                    .into_iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+                    .collect(),
+            }),
+            _ => Pv::StringValue(String::new()),
+        };
+        SettingValue { value: Some(value) }
+    }
+
     fn eff(key: &str, value: Value) -> SettingEffect {
+        let value = sv(value);
         match effect_for(key, &value) {
             Ok(effect) => effect,
-            Err(err) => panic!("{key}={value} 应解析成功, 实际: {err}"),
+            Err(err) => panic!("{key}={value:?} 应解析成功, 实际: {err}"),
         }
     }
 
     fn err(key: &str, value: Value) -> String {
+        let value = sv(value);
         match effect_for(key, &value) {
-            Ok(effect) => panic!("{key}={value} 应被拒绝, 却得到 {effect:?}"),
+            Ok(effect) => panic!("{key}={value:?} 应被拒绝, 却得到 {effect:?}"),
             Err(err) => err,
         }
     }
@@ -806,25 +831,25 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_accepts_object_and_json_string() {
-        let table = json!({"prevPage": "cmd+ctrl+`", "nextPage": "cmd+ctrl+1"});
+    fn shortcuts_accepts_typed_string_map() {
+        let table = std::collections::BTreeMap::from([
+            ("prevPage".to_string(), "cmd+ctrl+`".to_string()),
+            ("nextPage".to_string(), "cmd+ctrl+1".to_string()),
+        ]);
         assert_eq!(
-            eff("shortcuts", table.clone()),
-            SettingEffect::Shortcuts(table.clone())
+            eff(
+                "shortcuts",
+                json!({"prevPage": "cmd+ctrl+`", "nextPage": "cmd+ctrl+1"})
+            ),
+            SettingEffect::Shortcuts(table)
         );
-        assert_eq!(
-            eff("shortcuts", json!(table.to_string())),
-            SettingEffect::Shortcuts(table.clone())
-        );
-        // 空对象也合法(全回默认; 两端空表语义差异留给 adapter)
         assert_eq!(
             eff("shortcuts", json!({})),
-            SettingEffect::Shortcuts(json!({}))
+            SettingEffect::Shortcuts(std::collections::BTreeMap::new())
         );
-        assert!(err("shortcuts", json!("not json")).contains("JSON"));
-        assert!(err("shortcuts", json!("[1,2]")).contains("对象"));
-        assert!(err("shortcuts", json!([1, 2])).contains("JSON 对象"));
-        assert!(err("shortcuts", json!(42)).contains("JSON 对象"));
+        assert!(err("shortcuts", json!("not a map")).contains("StringMap"));
+        assert!(err("shortcuts", json!([1, 2])).contains("StringMap"));
+        assert!(err("shortcuts", json!(42)).contains("StringMap"));
     }
 
     #[test]
@@ -911,7 +936,9 @@ mod tests {
         assert_eq!(s(eff("language", json!("fr"))), "zh");
         // shortcuts 不再走 user_settings 文本: 由 apply_to_db 写 shortcuts 表。
         assert_eq!(
-            db_string(&SettingEffect::Shortcuts(json!({"prevPage": "cmd+ctrl+`"}))),
+            db_string(&SettingEffect::Shortcuts(std::collections::BTreeMap::from(
+                [("prevPage".to_string(), "cmd+ctrl+`".to_string(),)]
+            ))),
             None
         );
         // 特殊键不落库(两端语义不同, 由 adapter 处理)
@@ -949,16 +976,16 @@ mod tests {
     fn apply_setting_rejects_unknown_and_readonly() {
         // 测试库未初始化: 合法键的落库是 no-op, 但仍返回 effect
         assert_eq!(
-            apply_setting("gifFps", &json!(15)).unwrap(),
+            apply_setting("gifFps", &sv(json!(15))).unwrap(),
             SettingEffect::GifFps(15)
         );
         assert_eq!(
-            apply_setting("chatUser", &json!("alice")).unwrap(),
+            apply_setting("chatUser", &sv(json!("alice"))).unwrap(),
             SettingEffect::ChatUser("alice".to_string())
         );
-        assert!(apply_setting("noSuchSetting", &json!(1)).is_err());
-        assert!(apply_setting("chatHasPassword", &json!(true)).is_err());
-        assert!(apply_setting("grid", &json!("yes")).is_err());
+        assert!(apply_setting("noSuchSetting", &sv(json!(1))).is_err());
+        assert!(apply_setting("chatHasPassword", &sv(json!(true))).is_err());
+        assert!(apply_setting("grid", &sv(json!("yes"))).is_err());
     }
 
     /// effect JSON 形状是 macOS ObjC 依赖的契约:kind + 按类型取字段。

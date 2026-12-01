@@ -621,7 +621,7 @@ fn settings_snapshot_overrides() -> serde_json::Map<String, serde_json::Value> {
 
 fn process_set_setting(
     key: &str,
-    mut value: serde_json::Value,
+    mut value: glaspen_ipc::proto::SettingValue,
     req_id: i64,
     hwnd: isize,
     writer: &mut PanelOut,
@@ -696,14 +696,14 @@ fn process_set_setting(
         // ② 设置项 + 控制键: core effect 单源。
         // 旧行为(保留): invertFps 缺 value 时按 30 处理
         // (旧代码 json_get_int(line, "value").unwrap_or(30))。
-        if value.is_null() && key == "invertFps" {
-            value = serde_json::json!(30);
+        if value.value.is_none() && key == "invertFps" {
+            value.value = Some(glaspen_ipc::proto::setting_value::Value::IntValue(30));
         }
         let effect = match glaspen_core::settings_apply::apply_setting(&key, &value) {
             Ok(effect) => effect,
             Err(e) => {
                 // 未知/只读键、非法值: 明确回错误帧, 不再静默吞掉。
-                tracing::warn!("setSetting 未应用: {key}={value}: {e}");
+                tracing::warn!("setSetting 未应用: {key}={value:?}: {e}");
                 let frame = glaspen_ipc::encode_error_frame(
                     req_id as u64,
                     "setSetting",
@@ -831,14 +831,7 @@ fn process_set_setting(
                 persist_gif_settings(fps, res, spd, v as i32);
             }
             SettingEffect::Shortcuts(table) => {
-                let saved: HashMap<String, String> = table
-                    .as_object()
-                    .map(|obj| {
-                        obj.iter()
-                            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let saved: HashMap<String, String> = table.into_iter().collect();
                 if saved.is_empty() {
                     // 旧 Windows 语义: 空表 = 忽略(不回默认、不落库);
                     // core 也不会为空表落库(见 settings_apply::apply_to_db)。

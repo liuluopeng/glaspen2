@@ -75,6 +75,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use glaspen_ipc::proto::SettingValue;
+use glaspen_ipc::proto::setting_value::Value as Pv;
 use serde_json::{Value, json};
 
 use crate::i18n::Lang;
@@ -397,20 +399,22 @@ fn db_value_or_default(def: &SettingDef, db: &DbRows) -> Value {
     let Some(raw) = db.resolved(def.key) else {
         return fallback;
     };
-    let raw_json = match def.kind {
-        // 历史落库是 "1"/"0"; 非法值按 atoi 语义 = 0(false), 与两端旧读取一致。
-        Kind::Bool => Value::Bool(parse_db_bool(raw)),
-        Kind::Int => match raw.trim().parse::<i64>() {
-            Ok(n) => json!(n),
-            Err(_) => return fallback,
-        },
-        Kind::Float => match raw.trim().parse::<f64>() {
-            Ok(f) if f.is_finite() => json!(f),
-            _ => return fallback,
-        },
-        Kind::Str => Value::String(raw.to_string()),
+    let input = SettingValue {
+        value: Some(match def.kind {
+            // 历史落库是 "1"/"0"; 非法值按 atoi 语义 = 0(false), 与两端旧读取一致。
+            Kind::Bool => Pv::BoolValue(parse_db_bool(raw)),
+            Kind::Int => match raw.trim().parse::<i64>() {
+                Ok(n) => Pv::IntValue(n),
+                Err(_) => return fallback,
+            },
+            Kind::Float => match raw.trim().parse::<f64>() {
+                Ok(f) if f.is_finite() => Pv::DoubleValue(f),
+                _ => return fallback,
+            },
+            Kind::Str => Pv::StringValue(raw.to_string()),
+        }),
     };
-    match crate::settings_apply::effect_for(def.key, &raw_json) {
+    match crate::settings_apply::effect_for(def.key, &input) {
         Ok(effect) => effect_payload(&effect),
         // 只读/派生键(此路径已排除)或非法值(如 invertFps=25): 用缺省值。
         Err(_) => fallback,

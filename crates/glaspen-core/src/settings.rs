@@ -561,7 +561,7 @@ mod tests {
                 }
                 let effect = crate::settings_apply::effect_for(
                     def.key,
-                    &crate::settings_apply::sample_value(def.key),
+                    &crate::settings_apply::sample_setting_value(def.key),
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", def.key));
                 let variant = effect.variant_name();
