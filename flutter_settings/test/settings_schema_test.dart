@@ -235,7 +235,7 @@ void main() {
         '帧率', '分辨率', '速度', '结束时',
         '将全部页面的笔迹导出为 PDF 保存到桌面。', '导出全部页面为 PDF',
         // dataBackup(备份按钮 + NAS 小标题/地址/按钮)
-        '备份全部数据', '从最新备份恢复', 'NAS 备份', 'NAS 地址', '立即备份到 NAS',
+        '备份全部数据', '从最新备份恢复', '笔迹数字孪生', '同步服务器地址', '立即全量同步',
         // shortcuts(分区标题来自 core 的平台键)
         '快捷键 (⌘⌃…)',
         // about
@@ -250,7 +250,7 @@ void main() {
       // NAS 地址输入框有 placeholder(ARB nasUrlExample 经 hintId 渲染;
       // Material 在未聚焦时只显示 label, 所以直接检查 InputDecoration)。
       final nasField = tester.widget<TextField>(find.ancestor(
-        of: find.text('NAS 地址'),
+        of: find.text('同步服务器地址'),
         matching: find.byType(TextField),
       ));
       expect(nasField.decoration?.hintText, 'http://192.168.1.10:8080');

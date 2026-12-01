@@ -1073,13 +1073,13 @@ abstract class AppLocalizations {
   /// No description provided for @nasBackup.
   ///
   /// In zh, this message translates to:
-  /// **'NAS 备份'**
+  /// **'笔迹数字孪生'**
   String get nasBackup;
 
   /// No description provided for @nasBackupUrl.
   ///
   /// In zh, this message translates to:
-  /// **'NAS 地址'**
+  /// **'同步服务器地址'**
   String get nasBackupUrl;
 
   /// No description provided for @nasUrlExample.
@@ -1091,25 +1091,25 @@ abstract class AppLocalizations {
   /// No description provided for @nasBackupNow.
   ///
   /// In zh, this message translates to:
-  /// **'立即备份到 NAS'**
+  /// **'立即全量同步'**
   String get nasBackupNow;
 
   /// No description provided for @nasBackupSub.
   ///
   /// In zh, this message translates to:
-  /// **'整库快照推送到 NAS 的 axum 服务(文件落盘 + Postgres 登记);留空 = 关闭'**
+  /// **'把活页本/无限画布笔迹持续同步到 axum（PG 镜像）；留空则用涂鸦身份地址。本地 SQLite 备份不受影响'**
   String get nasBackupSub;
 
   /// No description provided for @nasBackupDone.
   ///
   /// In zh, this message translates to:
-  /// **'已备份到 NAS'**
+  /// **'已同步笔迹'**
   String get nasBackupDone;
 
   /// No description provided for @nasBackupFailed.
   ///
   /// In zh, this message translates to:
-  /// **'NAS 备份失败'**
+  /// **'笔迹同步失败'**
   String get nasBackupFailed;
 
   /// No description provided for @bubbleAutoNewPage.
