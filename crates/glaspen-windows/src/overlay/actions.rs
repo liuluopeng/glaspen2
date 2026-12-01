@@ -1,3 +1,15 @@
+fn setting_bool(v: bool) -> glaspen_ipc::proto::SettingValue {
+    glaspen_ipc::proto::SettingValue {
+        value: Some(glaspen_ipc::proto::setting_value::Value::BoolValue(v)),
+    }
+}
+
+fn setting_int(v: i64) -> glaspen_ipc::proto::SettingValue {
+    glaspen_ipc::proto::SettingValue {
+        value: Some(glaspen_ipc::proto::setting_value::Value::IntValue(v)),
+    }
+}
+
 fn run_loop() {
     unsafe {
         let mut msg = MSG::default();
@@ -49,10 +61,10 @@ fn handle_command(state: &mut OverlayState, cmd: usize, param: usize) {
                 state.draw.width_scale,
             );
             // 面板色板同步(macOS sync_settings_panel: 热键换色后圆点跟随)
-            push_settings_changed(&format!(
-                "{{\"color\":{},\"width\":{}}}",
-                state.draw.selected_color, state.draw.selected_width
-            ));
+            push_settings_changed(vec![
+                ("color", setting_int(state.draw.selected_color as i64)),
+                ("width", setting_int(state.draw.selected_width as i64)),
+            ]);
         }
     } else if cmd >= CMD_SELECT_WIDTH && cmd < CMD_SELECT_WIDTH + WIDTH_PRESETS.len() {
         let idx = cmd - CMD_SELECT_WIDTH;
@@ -69,10 +81,10 @@ fn handle_command(state: &mut OverlayState, cmd: usize, param: usize) {
                 state.draw.pen_b,
                 state.draw.width_scale,
             );
-            push_settings_changed(&format!(
-                "{{\"color\":{},\"width\":{}}}",
-                state.draw.selected_color, state.draw.selected_width
-            ));
+            push_settings_changed(vec![
+                ("color", setting_int(state.draw.selected_color as i64)),
+                ("width", setting_int(state.draw.selected_width as i64)),
+            ]);
         }
     } else {
         match cmd {
@@ -205,7 +217,7 @@ fn handle_command(state: &mut OverlayState, cmd: usize, param: usize) {
                 recording_chat_integration_changed(state, on);
                 // Ctrl+Alt+2/3: 集成开才注册, 关时把组合直通前台
                 set_chat_integration(state.canvas.hwnd, on);
-                push_settings_changed(&format!("{{\"chatIntegration\":{on}}}"));
+                push_settings_changed(vec![("chatIntegration", setting_bool(on))]);
             }
             x if x == CMD_TOGGLE_FROSTED => {
                 let on = param_on(state.draw.frosted);
@@ -234,7 +246,7 @@ fn handle_command(state: &mut OverlayState, cmd: usize, param: usize) {
                     show_strokes(state);
                     hud_notify(i18n::text(Lang::Zh, &Msg::FixedCanvasMode));
                 }
-                push_settings_changed(&format!("{{\"ethereal\":{on}}}"));
+                push_settings_changed(vec![("ethereal", setting_bool(on))]);
             }
             x if x == CMD_TOGGLE_PRESSURE_MONITOR => {
                 let on = param_on(state.draw.pressure_monitor);
@@ -244,7 +256,7 @@ fn handle_command(state: &mut OverlayState, cmd: usize, param: usize) {
                     if on { "1" } else { "0" },
                 ));
                 hud_toggle_pressure(on);
-                push_settings_changed(&format!("{{\"pressureMonitor\":{on}}}"));
+                push_settings_changed(vec![("pressureMonitor", setting_bool(on))]);
                 hud_notify(if on {
                     "压力监控已开启"
                 } else {
@@ -766,11 +778,10 @@ fn apply_infinite_canvas(state: &mut OverlayState, on: bool, notify: bool) {
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0)
         != 0;
-    push_settings_changed(&format!(
-        "{{\"infiniteCanvas\":{},\"showFreeCanvas\":{}}}",
-        if on { "true" } else { "false" },
-        if show_free { "true" } else { "false" }
-    ));
+    push_settings_changed(vec![
+        ("infiniteCanvas", setting_bool(on)),
+        ("showFreeCanvas", setting_bool(show_free)),
+    ]);
     // macOS: 从面板切换是静默的(NO), 只有热键/菜单切换才提示
     if notify {
         hud_notify(if on {
@@ -1085,10 +1096,7 @@ fn toggle_frosted(state: &mut OverlayState) {
         if state.draw.frosted { "1" } else { "0" },
     ));
     apply_frosted(state.canvas.hwnd, state.draw.frosted);
-    push_settings_changed(&format!(
-        "{{\"frostedGlass\":{}}}",
-        state.draw.frosted
-    ));
+    push_settings_changed(vec![("frostedGlass", setting_bool(state.draw.frosted))]);
     tracing::info!(
         "模糊背景: {}",
         if state.draw.frosted { "开" } else { "关" }

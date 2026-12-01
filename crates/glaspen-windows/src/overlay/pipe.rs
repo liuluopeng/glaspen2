@@ -493,24 +493,11 @@ static PANEL_TX: std::sync::LazyLock<std::sync::mpsc::SyncSender<Vec<u8>>> =
 
 /// 向设置面板推一帧 onSettingsChanged;未连接时静默丢弃。
 /// **可从任意线程调用**(含窗口线程): 只入队, 绝不阻塞。
-fn push_settings_changed(data_json: &str) {
-    let trimmed = data_json.trim();
-    let text = if trimmed.starts_with('{') {
-        trimmed.to_string()
-    } else {
-        format!("{{{trimmed}}}")
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return;
-    };
-    let values: std::collections::HashMap<String, glaspen_ipc::proto::SettingValue> = value
-        .as_object()
-        .map(|m| {
-            m.iter()
-                .map(|(k, v)| (k.clone(), glaspen_ipc::setting_value_from_json(v)))
-                .collect()
-        })
-        .unwrap_or_default();
+fn push_settings_changed(values: Vec<(&str, glaspen_ipc::proto::SettingValue)>) {
+    let values: std::collections::HashMap<String, glaspen_ipc::proto::SettingValue> = values
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
     let frame = glaspen_ipc::encode_settings_patch_frame(&values);
     match PANEL_TX.try_send(frame) {
         Ok(()) => {}
