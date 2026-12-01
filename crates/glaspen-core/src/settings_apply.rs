@@ -13,8 +13,7 @@
 //!
 //! 两端 adapter 只做本平台运行时副作用(菜单/窗口/重绘/向消息循环投命令),
 //! 不再自己解析 JSON 标量、不再钳制、不再逐键落库。macOS 经 FFI
-//! `glaspen2_settings_apply` 拿到 [`SettingEffect::to_json`] 的平台无关 JSON
-//! (按 `kind` 分派);Windows 同进程直接 `match SettingEffect`。
+//! 两端 adapter 直接消费 typed `SettingEffect`/`EffectPayload`, 不再经过 JSON。
 //!
 //! 边界:
 //! - **不判平台可用性**:`flipEffect` 仅 macOS、`ethereal` 仅 Windows 等由
@@ -30,6 +29,7 @@
 
 use glaspen_ipc::proto::SettingValue;
 use glaspen_ipc::proto::setting_value::Value as Pv;
+#[cfg(test)]
 use serde_json::{Value, json};
 
 /// 一次 setSetting 对应的、已解析/已钳制的平台无关副作用。
@@ -109,8 +109,7 @@ pub enum SettingEffect {
     PressureMonitor(bool),
     /// 面板键 `shareCanvas`:共享画布上行开关(仅在 chatIntegration 开启时生效)。
     ShareCanvas(bool),
-    /// 面板键 `shortcuts`:整张 action → chord 表,始终是 JSON **对象**
-    /// (`serde_json::Value::Object`;面板可能发对象,也可能发"装着 JSON 的字符串")。
+    /// 面板键 `shortcuts`:整张 action → chord 表(typed `StringMap`)。
     /// 规范化/补默认/挡冲突仍在两端现有实现里,本层只做解析。
     Shortcuts(std::collections::BTreeMap<String, String>),
     /// 面板键 `showBubbleTab`:「气泡消息」tab 显隐。
@@ -234,6 +233,15 @@ pub fn effect_for(key: &str, value: &SettingValue) -> Result<SettingEffect, Stri
     }
 }
 
+/// `SettingEffect` 的类型化载荷(替代旧的 effect JSON 桥)。
+#[derive(Debug, Clone, PartialEq)]
+pub enum EffectPayload {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Shortcuts(std::collections::BTreeMap<String, String>),
+}
 impl SettingEffect {
     /// 该 effect 对应的面板协议键(日志/测试/适配器排障用)。
     ///
@@ -328,18 +336,8 @@ impl SettingEffect {
         }
     }
 
-    /// 平台无关 effect JSON(D1 effect 桥, 只服务 macOS ObjC 适配器)。
-    ///
-    /// 形状: {"kind":"<变体名>", <类型字段>}, 类型字段按变体载荷:
-    /// - bool → "bool" 字段(bool 项与 HotkeyRecording)
-    /// - 整数 → "int" 字段(i64)
-    /// - 浮点 → "float" 字段(f64)
-    /// - 字符串 → "str" 字段(字符串项与 ChatPassword)
-    /// - 快捷键整表 → "json" 字段(JSON 对象)
-    ///
-    /// Windows 直接 match SettingEffect(同进程 Rust), 不经此 JSON。
-    pub fn to_json(&self) -> Value {
-        let kind = self.variant_name();
+    /// 平台无关 effect 载荷; adapter/快照按类型分派, 不再经过 JSON。
+    pub fn payload(&self) -> EffectPayload {
         match self {
             Self::BubbleAutoNewPage(v)
             | Self::BubbleReplayAuto(v)
@@ -361,7 +359,7 @@ impl SettingEffect {
             | Self::ShowBubbleTab(v)
             | Self::ShowFreeCanvas(v)
             | Self::SoftShadow(v)
-            | Self::HotkeyRecording(v) => json!({ "kind": kind, "bool": v }),
+            | Self::HotkeyRecording(v) => EffectPayload::Bool(*v),
             Self::BubbleReplaySpeed(v)
             | Self::Color(v)
             | Self::FlipEffect(v)
@@ -369,16 +367,16 @@ impl SettingEffect {
             | Self::GifFps(v)
             | Self::GridDivider(v)
             | Self::InvertFps(v)
-            | Self::Width(v) => json!({ "kind": kind, "int": v }),
+            | Self::Width(v) => EffectPayload::Int(*v),
             Self::GifResolution(v) | Self::GifSpeed(v) | Self::GridSize(v) => {
-                json!({ "kind": kind, "float": v })
+                EffectPayload::Float(*v)
             }
             Self::ChatApiBase(v)
             | Self::ChatUser(v)
             | Self::Language(v)
             | Self::NasUrl(v)
-            | Self::ChatPassword(v) => json!({ "kind": kind, "str": v }),
-            Self::Shortcuts(v) => json!({ "kind": kind, "json": v }),
+            | Self::ChatPassword(v) => EffectPayload::Str(v.clone()),
+            Self::Shortcuts(v) => EffectPayload::Shortcuts(v.clone()),
         }
     }
 }
@@ -540,8 +538,7 @@ fn parse_string(key: &str, value: &SettingValue) -> Result<String, String> {
     }
 }
 
-/// 快捷键整表:接受 JSON 对象(macOS NSDictionary / 管道内联对象)或
-/// "装着 JSON 的字符串"(FRB 侧 `jsonEncode(value)` 的形状)。
+/// 快捷键整表:接受 typed `StringMap`。
 /// 统一产出 `Value::Object`;空对象的语义差异仍由 adapter 决定
 /// (macOS = 全回默认并回写生效表,Windows = 忽略,见 [apply_to_db])。
 fn parse_shortcuts(
@@ -615,6 +612,7 @@ pub(crate) fn sample_setting_value(key: &str) -> SettingValue {
     SettingValue { value: Some(value) }
 }
 
+#[cfg(test)]
 pub(crate) fn sample_value(key: &str) -> Value {
     match key {
         // 有白名单/区间约束的键, 给一个合法值
@@ -986,32 +984,5 @@ mod tests {
         assert!(apply_setting("noSuchSetting", &sv(json!(1))).is_err());
         assert!(apply_setting("chatHasPassword", &sv(json!(true))).is_err());
         assert!(apply_setting("grid", &sv(json!("yes"))).is_err());
-    }
-
-    /// effect JSON 形状是 macOS ObjC 依赖的契约:kind + 按类型取字段。
-    #[test]
-    fn effect_json_shape_is_stable() {
-        let json_for = |effect: SettingEffect| effect.to_json();
-        let j = json_for(eff("gridSize", json!(40.0)));
-        assert_eq!(j["kind"], "GridSize");
-        assert_eq!(j["float"].as_f64(), Some(40.0));
-        let j = json_for(eff("gifFps", json!(15)));
-        assert_eq!(j["kind"], "GifFps");
-        assert_eq!(j["int"].as_i64(), Some(15));
-        let j = json_for(eff("frostedGlass", json!(true)));
-        assert_eq!(j["kind"], "FrostedGlass");
-        assert_eq!(j["bool"].as_bool(), Some(true));
-        let j = json_for(eff("chatUser", json!("alice")));
-        assert_eq!(j["kind"], "ChatUser");
-        assert_eq!(j["str"].as_str(), Some("alice"));
-        let j = json_for(eff("shortcuts", json!({"a": "cmd+ctrl+a"})));
-        assert_eq!(j["kind"], "Shortcuts");
-        assert_eq!(j["json"]["a"], "cmd+ctrl+a");
-        // 每个变体的 kind 都必须等于 variant_name(ObjC 按它分派)
-        for def in SETTINGS.iter().filter(|d| settings::is_settable(d.key)) {
-            let effect = eff(def.key, sample_value(def.key));
-            assert_eq!(effect.to_json()["kind"], effect.variant_name());
-            assert!(!effect.variant_name().is_empty());
-        }
     }
 }

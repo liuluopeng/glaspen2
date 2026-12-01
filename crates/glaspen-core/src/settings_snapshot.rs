@@ -427,11 +427,13 @@ fn parse_db_bool(raw: &str) -> bool {
 
 /// SettingEffect → 快照里该字段的 JSON 值(取类型载荷字段)。
 fn effect_payload(effect: &crate::settings_apply::SettingEffect) -> Value {
-    let json = effect.to_json();
-    ["bool", "int", "float", "str"]
-        .iter()
-        .find_map(|field| json.get(*field).cloned())
-        .unwrap_or(Value::Null)
+    match effect.payload() {
+        crate::settings_apply::EffectPayload::Bool(v) => json!(v),
+        crate::settings_apply::EffectPayload::Int(v) => json!(v),
+        crate::settings_apply::EffectPayload::Float(v) => json!(v),
+        crate::settings_apply::EffectPayload::Str(v) => json!(v),
+        crate::settings_apply::EffectPayload::Shortcuts(v) => json!(v),
+    }
 }
 
 /// 缺省值(两端旧快照/启动恢复的缺省; 新增键先在这里登记)。
