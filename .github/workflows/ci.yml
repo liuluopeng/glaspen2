@@ -57,6 +57,9 @@ jobs:
         working-directory: flutter_settings
         run: flutter build macos-framework --release
 
+      - name: JSON allow-list
+        run: bash scripts/check-json-allowlist.sh
+
       - name: clippy (全部可移植 crate)
         run: |
           # default-members 已排除 Windows-only 的 installer 桩, 这里显式
