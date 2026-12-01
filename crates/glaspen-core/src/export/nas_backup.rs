@@ -39,8 +39,7 @@ pub fn backup_now() -> NasBackupOutcome {
             NasBackupOutcome {
                 ok: false,
                 error: e,
-                hint: "检查 设置 -> 涂鸦身份 的服务地址/账号；同步不再上传 SQLite 文件"
-                    .to_string(),
+                hint: "检查 设置 -> 涂鸦身份 的服务地址/账号；同步不再上传 SQLite 文件".to_string(),
                 elapsed_ms: t0.elapsed().as_millis() as u64,
                 ..Default::default()
             }

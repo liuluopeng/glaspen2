@@ -412,13 +412,7 @@ mod tests {
         let win: std::collections::BTreeMap<&str, &str> =
             ui::defaults(Platform::Windows).into_iter().collect();
         assert!(!mac.is_empty() && !win.is_empty());
-        assert_eq!(
-            mac.get("quit").copied(),
-            Some("cmd+ctrl+shift+Q")
-        );
-        assert_eq!(
-            win.get("quit").copied(),
-            Some("ctrl+alt+shift+Q")
-        );
+        assert_eq!(mac.get("quit").copied(), Some("cmd+ctrl+shift+Q"));
+        assert_eq!(win.get("quit").copied(), Some("ctrl+alt+shift+Q"));
     }
 }

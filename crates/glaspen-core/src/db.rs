@@ -509,7 +509,11 @@ mod platform {
         if names.iter().any(|n| n == "strokes_pb") {
             return exec(conn, "ALTER TABLE bubble_messages DROP COLUMN strokes_json").await;
         }
-        exec(conn, "ALTER TABLE bubble_messages RENAME TO bubble_messages_json_v3").await?;
+        exec(
+            conn,
+            "ALTER TABLE bubble_messages RENAME TO bubble_messages_json_v3",
+        )
+        .await?;
         exec(
             conn,
             "CREATE TABLE bubble_messages (
@@ -2303,11 +2307,7 @@ mod platform {
 
     /// 追加一条气泡消息, 返回 DB 行 id。DB 未初始化/写入失败返回 None
     /// (调用方仍保留内存副本, 重启后丢这一条但不影响书写)。
-    pub async fn insert_bubble_message(
-        device: &str,
-        ts_ms: u64,
-        strokes_pb: &[u8],
-    ) -> Option<i64> {
+    pub async fn insert_bubble_message(device: &str, ts_ms: u64, strokes_pb: &[u8]) -> Option<i64> {
         let pool = DB.get()?;
         insert_bubble_message_with(pool, device, ts_ms, strokes_pb).await
     }
@@ -2727,13 +2727,11 @@ mod platform {
             return;
         }
         for (action, chord) in map {
-            if let Err(e) = sqlx::query(
-                "INSERT INTO shortcuts (action, chord) VALUES (?1, ?2)",
-            )
-            .bind(action)
-            .bind(chord)
-            .execute(&mut *tx)
-            .await
+            if let Err(e) = sqlx::query("INSERT INTO shortcuts (action, chord) VALUES (?1, ?2)")
+                .bind(action)
+                .bind(chord)
+                .execute(&mut *tx)
+                .await
             {
                 dblog!("ERR 快捷键写入失败 {action}: {e}");
                 let _ = tx.rollback().await;
@@ -2883,11 +2881,10 @@ mod tests {
         SCHEMA_VERSION, attach_points, backup_before_migration, backup_to_with,
         insert_bubble_message_with, last_screen_with_geometry_with, list_screens_with,
         load_bubble_messages_with, load_setting_with, load_shortcuts_with, migrate_setting_keys,
-        migrate_with, save_shortcuts_with,
-        migrate_with_hook, next_screen_with, page_info_with, prev_screen_with, reorder_screen_with,
-        restore_merge_from_with, save_setting_with, screen_stroke_version_with,
-        stroke_versions_many_with, thumbnail_lookup_with, thumbnail_store_with,
-        thumbnails_many_with, thumbnails_purge_screen_with,
+        migrate_with, migrate_with_hook, next_screen_with, page_info_with, prev_screen_with,
+        reorder_screen_with, restore_merge_from_with, save_setting_with, save_shortcuts_with,
+        screen_stroke_version_with, stroke_versions_many_with, thumbnail_lookup_with,
+        thumbnail_store_with, thumbnails_many_with, thumbnails_purge_screen_with,
     };
     use crate::runtime;
     use sqlx::SqlitePool;
@@ -3907,17 +3904,17 @@ mod tests {
             let map = load_shortcuts_with(&pool).await;
             assert_eq!(map.get("undo").map(String::as_str), Some("cmd+ctrl+Z"));
             assert_eq!(map.get("redo").map(String::as_str), Some(""));
-            let old: Option<String> = sqlx::query_scalar(
-                "SELECT value FROM user_settings WHERE key = 'shortcuts'",
-            )
-            .fetch_optional(&pool)
-            .await
-            .unwrap();
+            let old: Option<String> =
+                sqlx::query_scalar("SELECT value FROM user_settings WHERE key = 'shortcuts'")
+                    .fetch_optional(&pool)
+                    .await
+                    .unwrap();
             assert!(old.is_none(), "旧 JSON 行应被删除");
 
-            let replaced = std::collections::BTreeMap::from([
-                ("page_next".to_string(), "cmd+ctrl+1".to_string()),
-            ]);
+            let replaced = std::collections::BTreeMap::from([(
+                "page_next".to_string(),
+                "cmd+ctrl+1".to_string(),
+            )]);
             save_shortcuts_with(&pool, &replaced).await;
             let map = load_shortcuts_with(&pool).await;
             assert_eq!(map.len(), 1);

@@ -314,5 +314,4 @@ mod tests {
             .expect("协议版本不是数字");
         assert_eq!(num, PROTOCOL_VERSION, "Flutter 与 core 协议版本不一致");
     }
-
 }

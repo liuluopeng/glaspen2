@@ -276,11 +276,8 @@ fn decode_strokes(payload: &[u8]) -> Vec<BubbleStroke> {
     msg.strokes
         .into_iter()
         .filter_map(|s| {
-            let pts: Vec<(f64, f64, f64)> = s
-                .points
-                .into_iter()
-                .map(|p| (p.x, p.y, p.width))
-                .collect();
+            let pts: Vec<(f64, f64, f64)> =
+                s.points.into_iter().map(|p| (p.x, p.y, p.width)).collect();
             if pts.is_empty() {
                 return None;
             }
@@ -302,7 +299,10 @@ pub(crate) fn legacy_strokes_json_to_pb(payload: &str) -> Option<Vec<u8>> {
     let mut strokes = Vec::new();
     for s in arr {
         let rgb = s.get("rgb")?.as_u64()? as u32;
-        let width_scale = s.get("w").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
+        let width_scale = s
+            .get("w")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(1.0);
         let gap_ms = s.get("g").and_then(serde_json::Value::as_u64).unwrap_or(0);
         let pts_v = s.get("pts")?.as_array()?;
         let mut pts = Vec::with_capacity(pts_v.len() / 3);

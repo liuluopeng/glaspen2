@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-
 use glaspen_chat::sync_pb;
 use glaspen_chat::sync_pb::SyncRequest;
 use glaspen_chat::sync_pb::twin_sync_client::TwinSyncClient;
