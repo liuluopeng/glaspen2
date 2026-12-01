@@ -391,14 +391,7 @@ fn register_actions_locked(reg: &mut HotkeyRegistry, hwnd: HWND) {
     tracing::info!("[hotkey] 生效快捷键: {}", summary.join(" "));
 }
 
-fn effective_json_locked(reg: &HotkeyRegistry) -> String {
-    let map: std::collections::BTreeMap<&str, &str> = reg
-        .effective
-        .iter()
-        .map(|(a, c)| (*a, c.as_str()))
-        .collect();
-    serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
-}
+
 
 /// **只在窗口所属线程**执行热键(重)注册。
 /// RegisterHotKey/UnregisterHotKey 对"别的线程的窗口"会直接失败
@@ -503,22 +496,6 @@ pub(crate) fn effective_map() -> std::collections::BTreeMap<String, String> {
         .iter()
         .map(|(a, c)| (a.clone(), c.clone()))
         .collect()
-}
-
-/// 当前生效表的 JSON(含默认补齐); 设置面板 getSettings 回显用。
-pub(crate) fn effective_json() -> String {
-    let reg = lock_registry();
-    if reg.effective.is_empty() {
-        // 尚未 init(理论上不会): 至少给默认表, 面板不至于空
-        let saved = HashMap::new();
-        return serde_json::to_string(
-            &build_effective_saved(&saved)
-                .into_iter()
-                .collect::<std::collections::BTreeMap<&str, String>>(),
-        )
-        .unwrap_or_else(|_| "{}".to_string());
-    }
-    effective_json_locked(&reg)
 }
 
 /// 录制快捷键: 暂停 = 注销全部热键(让面板能收到组合), 恢复 = 重新注册。
