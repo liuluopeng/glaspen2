@@ -95,6 +95,7 @@
 //! Flutter ARB + main.settings_schema.dart 的 l10n 解析表, 测试会报缺键),
 //! 不要把 label 文案搬进来。
 
+#[cfg(test)]
 use serde_json::{Value, json};
 
 use crate::ui::Platform;
@@ -240,6 +241,7 @@ impl SettingCondition {
         SettingCondition { key, equals }
     }
 
+    #[cfg(test)]
     pub fn to_json(self) -> Value {
         json!({ "key": self.key, "equals": self.equals.to_json() })
     }
@@ -258,6 +260,7 @@ impl Range {
         Range { min, max, step }
     }
 
+    #[cfg(test)]
     pub fn to_json(self) -> Value {
         json!({ "min": self.min, "max": self.max, "step": self.step })
     }
@@ -273,6 +276,7 @@ pub enum OptionValue {
 }
 
 impl OptionValue {
+    #[cfg(test)]
     pub fn to_json(self) -> Value {
         match self {
             OptionValue::Bool(v) => json!(v),
@@ -366,6 +370,7 @@ pub struct FormMeta {
 
 impl FormMeta {
     /// 单条元数据的 JSON 形状(uiConfig `settings[].form`)。
+    #[cfg(test)]
     pub fn form_json(&self) -> Value {
         json!({
             "key": self.key,
@@ -491,6 +496,7 @@ pub struct CustomBlock {
 }
 
 impl CustomBlock {
+    #[cfg(test)]
     pub fn to_json(self) -> Value {
         json!({
             "id": self.id,
@@ -1313,6 +1319,7 @@ pub fn form_controls() -> &'static [FormMeta] {
 }
 
 /// 分区表 JSON(uiConfig 顶层 `settingsSections`; 按平台选标题 l10n 键)。
+#[cfg(test)]
 pub fn sections_json(platform: Platform) -> Value {
     Value::Array(
         SECTIONS
@@ -1332,6 +1339,7 @@ pub fn sections_json(platform: Platform) -> Value {
 }
 
 /// 自定义区块表 JSON(uiConfig 顶层 `settingsBlocks`)。
+#[cfg(test)]
 pub fn blocks_json() -> Value {
     Value::Array(CUSTOM_BLOCKS.iter().map(|b| b.to_json()).collect())
 }
