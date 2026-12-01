@@ -387,16 +387,19 @@ pub async fn bubble_flush() {
 /// export/nas_backup.rs 与 docs/nas-backup.md。
 pub async fn nas_backup_now() -> Vec<u8> {
     run_blocking(|| {
-        let text = glaspen_core::export::nas_backup::backup_now();
-        let value: serde_json::Value =
-            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        let out = glaspen_core::export::nas_backup::backup_now();
+        let strokes = out
+            .stats
+            .as_ref()
+            .map(|s| s.stroke_count.saturating_add(s.canvas_stroke_count))
+            .unwrap_or(0);
         glaspen_ipc::encode_nas_backup_frame(
             0,
-            value["ok"].as_bool().unwrap_or(false),
-            value["size_bytes"].as_u64().unwrap_or(0),
-            value["stroke_count"].as_u64().unwrap_or(0),
-            value["error"].as_str().unwrap_or(""),
-            value["hint"].as_str().unwrap_or(""),
+            out.ok,
+            0,
+            strokes,
+            &out.error,
+            &out.hint,
         )
     })
 }

@@ -8,32 +8,42 @@
 //!
 //! 传输用「涂鸦身份」JWT；未配置涂鸦身份时不阻断涂鸦，只返回结构化失败。
 
-use serde_json::json;
+/// 手动触发一次全量数字孪生同步，返回 typed 结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NasBackupOutcome {
+    pub ok: bool,
+    pub error: String,
+    pub hint: String,
+    pub stats: Option<crate::viewer_sync::SyncStats>,
+    pub elapsed_ms: u64,
+}
 
-/// 手动触发一次全量数字孪生同步，返回给面板的结果 JSON。
-pub fn backup_now() -> String {
+pub fn backup_now() -> NasBackupOutcome {
     let t0 = std::time::Instant::now();
     match crate::viewer_sync::sync_full() {
-        Ok(v) => {
+        Ok(stats) => {
             tracing::info!(
                 elapsed_ms = t0.elapsed().as_millis() as u64,
-                "数字孪生同步完成: {v}"
+                "数字孪生同步完成: {:?}",
+                stats
             );
-            json!({
-                "ok": true,
-                "twin": v,
-                "elapsed_ms": t0.elapsed().as_millis() as u64,
-            })
-            .to_string()
+            NasBackupOutcome {
+                ok: true,
+                stats: Some(stats),
+                elapsed_ms: t0.elapsed().as_millis() as u64,
+                ..Default::default()
+            }
         }
         Err(e) => {
             tracing::warn!("数字孪生同步失败: {e}");
-            json!({
-                "ok": false,
-                "error": e,
-                "hint": "检查 设置 -> 涂鸦身份 的服务地址/账号；同步不再上传 SQLite 文件",
-            })
-            .to_string()
+            NasBackupOutcome {
+                ok: false,
+                error: e,
+                hint: "检查 设置 -> 涂鸦身份 的服务地址/账号；同步不再上传 SQLite 文件"
+                    .to_string(),
+                elapsed_ms: t0.elapsed().as_millis() as u64,
+                ..Default::default()
+            }
         }
     }
 }
@@ -42,8 +52,8 @@ pub fn backup_now() -> String {
 mod tests {
     #[test]
     fn unconfigured_returns_structured_failure() {
-        let v: serde_json::Value = serde_json::from_str(&super::backup_now()).unwrap();
-        assert_eq!(v["ok"], false);
-        assert!(!v["hint"].as_str().unwrap().is_empty());
+        let v = super::backup_now();
+        assert!(!v.ok);
+        assert!(!v.hint.is_empty());
     }
 }

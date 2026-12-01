@@ -9,13 +9,25 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 
 use glaspen_chat::sync_pb;
 use glaspen_chat::sync_pb::SyncRequest;
 use glaspen_chat::sync_pb::twin_sync_client::TwinSyncClient;
 
 const PAGE_BATCH: usize = 4;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncStats {
+    pub pages: u64,
+    pub strokes: u64,
+    pub canvas_strokes: u64,
+    pub deleted_pages: u64,
+    pub page_count: u64,
+    pub stroke_count: u64,
+    pub canvas_stroke_count: u64,
+    pub device_uuid: String,
+    pub noop: bool,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct PageSig {
@@ -70,7 +82,7 @@ pub fn ensure_started() {
 }
 
 /// 手动全量同步（备份按钮/设置页调用）。成功返回统计；失败返回原因。
-pub fn sync_full() -> Result<Value, String> {
+pub fn sync_full() -> Result<SyncStats, String> {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = SyncState::default();
     let result = sync_with(&mut state, true);
@@ -79,7 +91,7 @@ pub fn sync_full() -> Result<Value, String> {
     result
 }
 
-fn sync_once(force_full: bool) -> Result<Value, String> {
+fn sync_once(force_full: bool) -> Result<SyncStats, String> {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = STATE
         .lock()
@@ -149,7 +161,7 @@ fn grpc_endpoint() -> Option<String> {
     Some(format!("http://{host}:{mapped}"))
 }
 
-async fn grpc_sync(token: &str, req: SyncRequest) -> Result<Value, String> {
+async fn grpc_sync(token: &str, req: SyncRequest) -> Result<SyncStats, String> {
     let endpoint = grpc_endpoint()
         .ok_or_else(|| "未配置数字孪生 gRPC 地址（GLASPEN_VIEWER_GRPC_ENDPOINT）".to_string())?;
     let mut client = TwinSyncClient::connect(endpoint.clone())
@@ -178,17 +190,17 @@ async fn grpc_sync(token: &str, req: SyncRequest) -> Result<Value, String> {
             reply.error
         });
     }
-    Ok(json!({
-        "ok": true,
-        "pages": reply.pages,
-        "strokes": reply.strokes,
-        "page_count": reply.page_count,
-        "stroke_count": reply.stroke_count,
-        "canvas_stroke_count": reply.canvas_stroke_count,
-    }))
+    Ok(SyncStats {
+        pages: reply.pages.max(0) as u64,
+        strokes: reply.strokes.max(0) as u64,
+        page_count: reply.page_count.max(0) as u64,
+        stroke_count: reply.stroke_count.max(0) as u64,
+        canvas_stroke_count: reply.canvas_stroke_count.max(0) as u64,
+        ..Default::default()
+    })
 }
 
-fn sync_request(token: &str, req: SyncRequest) -> Result<Value, String> {
+fn sync_request(token: &str, req: SyncRequest) -> Result<SyncStats, String> {
     crate::runtime().block_on(grpc_sync(token, req))
 }
 
@@ -253,7 +265,7 @@ fn catalog_pages(
     (out, sig)
 }
 
-fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
+fn sync_with(state: &mut SyncState, force_full: bool) -> Result<SyncStats, String> {
     let token = token().ok_or_else(|| "未配置涂鸦身份（no-auth）".to_string())?;
     let device = crate::device::device_uuid();
 
@@ -294,7 +306,11 @@ fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
     let canvas_changed = force_full || !initialized || state.canvas != canvas;
 
     if !structural && changed_pages.is_empty() && !canvas_changed {
-        return Ok(json!({ "ok": true, "noop": true }));
+        return Ok(SyncStats {
+            noop: true,
+            device_uuid: device.clone(),
+            ..Default::default()
+        });
     }
 
     let mut pages_sent = 0usize;
@@ -363,13 +379,12 @@ fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
         canvas,
     };
     let _ = deleted_pages;
-    Ok(json!({
-        "ok": true,
-        "pages": pages_sent,
-        "strokes": strokes_sent,
-        "canvas_strokes": canvas_sent,
-        "deleted_pages": deleted_pages,
-        "device_uuid": device,
-        "transport": "grpc",
-    }))
+    Ok(SyncStats {
+        pages: pages_sent as u64,
+        strokes: strokes_sent as u64,
+        canvas_strokes: canvas_sent as u64,
+        deleted_pages: deleted_pages as u64,
+        device_uuid: device,
+        ..Default::default()
+    })
 }

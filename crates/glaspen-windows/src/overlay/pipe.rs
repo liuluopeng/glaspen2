@@ -360,16 +360,19 @@ fn handle_pipe_client(pipe: isize, hwnd: isize) {
                     }
                 }
                 PanelInput::NasBackup { request_id } => {
-                    let text = glaspen_core::export::nas_backup::backup_now();
-                    let value: serde_json::Value =
-                        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+                    let out = glaspen_core::export::nas_backup::backup_now();
+                    let strokes = out
+                        .stats
+                        .as_ref()
+                        .map(|s| s.stroke_count.saturating_add(s.canvas_stroke_count))
+                        .unwrap_or(0);
                     let frame = glaspen_ipc::encode_nas_backup_frame(
                         request_id,
-                        value["ok"].as_bool().unwrap_or(false),
-                        value["size_bytes"].as_u64().unwrap_or(0),
-                        value["stroke_count"].as_u64().unwrap_or(0),
-                        value["error"].as_str().unwrap_or(""),
-                        value["hint"].as_str().unwrap_or(""),
+                        out.ok,
+                        0,
+                        strokes,
+                        &out.error,
+                        &out.hint,
                     );
                     let _ = writer.write_frame(&frame);
                 }
