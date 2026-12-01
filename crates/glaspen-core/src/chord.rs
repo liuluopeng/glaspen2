@@ -143,13 +143,6 @@ pub fn is_reserved(platform: Platform, chord: &str) -> bool {
     ui::reserved(platform).contains(&chord)
 }
 
-/// 该平台的默认 chord 表(JSON: action -> chord), 供 macOS 壳解析。
-pub fn defaults_json(platform: Platform) -> String {
-    let map: std::collections::BTreeMap<&'static str, &'static str> =
-        ui::defaults(platform).into_iter().collect();
-    serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
-}
-
 /// 旧默认迁移: 返回迁移后的规范 chord; 无需迁移返回 None。
 pub fn migrate_value(platform: Platform, action: &str, raw: &str) -> Option<String> {
     let norm = normalize(raw)?;
@@ -414,28 +407,17 @@ mod tests {
         assert!(is_reserved(Platform::Macos, "cmd+ctrl+Q"));
         assert!(is_reserved(Platform::Windows, "ctrl+alt+R"));
         assert!(!is_reserved(Platform::Macos, "ctrl+alt+A"));
-
-        let mac: std::collections::BTreeMap<String, String> =
-            serde_json::from_str(&defaults_json(Platform::Macos)).unwrap();
-        let win: std::collections::BTreeMap<String, String> =
-            serde_json::from_str(&defaults_json(Platform::Windows)).unwrap();
-        let expect_mac: std::collections::BTreeMap<String, String> = ui::defaults(Platform::Macos)
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        let expect_win: std::collections::BTreeMap<String, String> =
-            ui::defaults(Platform::Windows)
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
-        assert_eq!(mac, expect_mac);
-        assert_eq!(win, expect_win);
+        let mac: std::collections::BTreeMap<&str, &str> =
+            ui::defaults(Platform::Macos).into_iter().collect();
+        let win: std::collections::BTreeMap<&str, &str> =
+            ui::defaults(Platform::Windows).into_iter().collect();
+        assert!(!mac.is_empty() && !win.is_empty());
         assert_eq!(
-            mac.get("quit").map(String::as_str),
+            mac.get("quit").copied(),
             Some("cmd+ctrl+shift+Q")
         );
         assert_eq!(
-            win.get("quit").map(String::as_str),
+            win.get("quit").copied(),
             Some("ctrl+alt+shift+Q")
         );
     }

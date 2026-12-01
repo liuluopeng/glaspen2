@@ -596,18 +596,6 @@ pub fn by_key(key: &str) -> Option<Msg> {
 }
 
 /// 全表审计 JSON: {"<key>":{"zh":"...","en":"..."},...}, 单行, key 字典序
-/// (serde_json 默认 Map 为 BTreeMap)。FFI glaspen2_i18n_catalog_json 直接转发。
-pub fn catalog_json() -> String {
-    let mut map = serde_json::Map::new();
-    for msg in Msg::ALL {
-        map.insert(
-            msg.key().to_string(),
-            serde_json::json!({ "zh": msg.zh(), "en": msg.en() }),
-        );
-    }
-    serde_json::Value::Object(map).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,25 +898,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn catalog_json_is_single_line_complete_and_sorted() {
-        let json = catalog_json();
-        assert!(!json.contains('\n'), "审计 JSON 必须单行");
-        let value: serde_json::Value = serde_json::from_str(&json).expect("审计 JSON 合法");
-        let entries = value.as_object().expect("审计 JSON 是对象");
-        assert_eq!(entries.len(), Msg::ALL.len());
-        for msg in Msg::ALL {
-            let entry = entries.get(msg.key()).expect("每条 key 都在审计表里");
-            assert_eq!(entry["zh"], msg.zh());
-            assert_eq!(entry["en"], msg.en());
-        }
-        let keys: Vec<&String> = entries.keys().collect();
-        let mut sorted = keys.clone();
-        sorted.sort();
-        assert_eq!(keys, sorted, "审计 JSON 的 key 应字典序稳定");
-    }
-
-    /// 正向闸门: 两端 adapter 只许通过 core i18n 入口显示 60 条共享文案。
+        /// 正向闸门: 两端 adapter 只许通过 core i18n 入口显示 60 条共享文案。
     ///
     /// 与 D10a 的反向源清单闸门相反:
     /// - 共享文案的 zh/en 均不得再以硬编码字面量出现在 adapter(Windows 覆盖层

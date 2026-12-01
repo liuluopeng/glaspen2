@@ -61,11 +61,6 @@ pub fn values() -> BTreeMap<String, String> {
         .clone()
 }
 
-pub fn values_json() -> String {
-    let st = store().lock().unwrap_or_else(|e| e.into_inner());
-    serde_json::to_string(&st.values).unwrap_or_else(|_| "{}".to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,11 +79,7 @@ mod tests {
         assert_eq!(action_for_chord("cmd+ctrl+Z").as_deref(), Some("undo"));
         assert!(action_for_chord("cmd+ctrl+Y").is_none());
         assert!(!is_empty());
-        let v: serde_json::Value = serde_json::from_str(&values_json()).unwrap();
-        assert_eq!(v["undo"], "cmd+ctrl+Z");
-        assert_eq!(v["redo"], "");
         install(BTreeMap::new(), BTreeMap::new());
         assert!(is_empty());
-        assert_eq!(values_json(), "{}");
     }
 }
