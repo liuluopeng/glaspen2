@@ -357,6 +357,10 @@ fn validate_overrides(
                 platform,
             });
         }
+        // shortcuts 运行时 override 是 typed StringMap, 不是登记表的 str。
+        if key == "shortcuts" && matches!(value, SnapshotValue::Shortcuts(_)) {
+            continue;
+        }
         if !matches_kind(value, def.kind) {
             return Err(SnapshotError::BadType {
                 key: key.clone(),
