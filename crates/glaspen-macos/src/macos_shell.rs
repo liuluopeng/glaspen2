@@ -8691,7 +8691,7 @@ pub extern "C" fn glaspen2_rust_settings_probe() -> i32 {
         check("outlineDisabled", glaspen2_router_outline_enabled() == 0);
     }
     let overrides = menu_snapshot_overrides();
-    let Ok(text) = glaspen_core::settings_snapshot::snapshot_json(
+    let Ok(settings) = glaspen_core::settings_snapshot::snapshot_settings(
         glaspen_core::ui::Platform::Macos,
         None,
         &overrides,
@@ -8699,8 +8699,8 @@ pub extern "C" fn glaspen2_rust_settings_probe() -> i32 {
         tracing::warn!("[settings-probe] FAIL settings snapshot");
         return 1;
     };
-    check("settings_json.gridSize", text.contains("\"gridSize\""));
-    check("settings_json.language", text.contains("\"language\""));
+    check("settings_typed.grid_size", settings.grid_size > 0.0);
+    check("settings_typed.language", !settings.language.is_empty());
     println!("SWIFT_SETTINGS_PROBE_OK failures={failures}");
     i32::from(failures == 0) - 1
 }

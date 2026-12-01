@@ -175,16 +175,6 @@ pub fn snapshot_settings(
     Ok(glaspen_ipc::app_settings_from_json(&value))
 }
 
-pub fn snapshot_json(
-    platform: Platform,
-    lang: Option<Lang>,
-    overrides: &serde_json::Map<String, Value>,
-) -> Result<String, SnapshotError> {
-    let db = DbRows::load();
-    let fields = build_fields(platform, lang, overrides, &db)?;
-    serde_json::to_string(&fields).map_err(|e| SnapshotError::Serialize(e.to_string()))
-}
-
 fn build_fields(
     platform: Platform,
     lang: Option<Lang>,
@@ -682,14 +672,6 @@ mod tests {
                 r#""softShadow":false,"width":3}"#
             )
         );
-        // 公开入口也必须是单行合法 JSON, 且字段数与类型契约不变。
-        let json = snapshot_json(Platform::Macos, Some(Lang::Zh), &runtime_overrides())
-            .expect("快照构建应成功");
-        assert!(!json.contains('\n'), "快照必须是单行 JSON");
-        let parsed: Value = serde_json::from_str(&json).expect("快照必须是合法 JSON");
-        let object = parsed.as_object().expect("快照必须是 JSON 对象");
-        assert_eq!(object.len(), 37);
-        assert_eq!(object.get("language"), Some(&json!("zh")));
     }
 
     /// Windows 缺省快照黄金串(无 flipEffect, 有 ethereal)。
