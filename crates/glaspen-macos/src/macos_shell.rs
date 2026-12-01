@@ -5164,24 +5164,21 @@ fn setting_effect_fields(
     }
 }
 
-fn json_setting_value(v: &serde_json::Value) -> glaspen_ipc::proto::SettingValue {
+fn probe_setting_value(value: &str) -> glaspen_ipc::proto::SettingValue {
     use glaspen_ipc::proto::setting_value::Value as Pv;
-    let value = match v {
-        serde_json::Value::Bool(b) => Some(Pv::BoolValue(*b)),
-        serde_json::Value::Number(n) => match n.as_i64() {
-            Some(i) => Some(Pv::IntValue(i)),
-            None => Some(Pv::DoubleValue(n.as_f64().unwrap_or(0.0))),
-        },
-        serde_json::Value::String(s) => Some(Pv::StringValue(s.clone())),
-        serde_json::Value::Object(obj) => Some(Pv::MapValue(glaspen_ipc::proto::StringMap {
-            values: obj
-                .iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                .collect(),
-        })),
-        _ => None,
+    let trimmed = value.trim();
+    let parsed = if trimmed == "true" {
+        Some(Pv::BoolValue(true))
+    } else if trimmed == "false" {
+        Some(Pv::BoolValue(false))
+    } else if let Ok(i) = trimmed.parse::<i64>() {
+        Some(Pv::IntValue(i))
+    } else if let Ok(f) = trimmed.parse::<f64>() {
+        Some(Pv::DoubleValue(f))
+    } else {
+        Some(Pv::StringValue(trimmed.trim_matches('"').to_string()))
     };
-    glaspen_ipc::proto::SettingValue { value }
+    glaspen_ipc::proto::SettingValue { value: parsed }
 }
 
 /// 应用一个设置值(typed; C ABI 与 set_setting_pb 共用)。
@@ -6781,22 +6778,6 @@ pub extern "C" fn glaspen2_rust_check_tap() {
 }
 
 // ── R151: 启动读取快捷键覆盖并应用 ──
-
-fn shortcut_map_from_json(text: &str) -> BTreeMap<String, String> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return BTreeMap::new();
-    };
-    let Some(obj) = value.as_object() else {
-        return BTreeMap::new();
-    };
-    obj.iter()
-        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-        .collect()
-}
-
-fn shortcut_apply_from_json(text: &str) {
-    shortcut_apply_map(shortcut_map_from_json(text));
-}
 
 fn shortcut_apply_map(map: BTreeMap<String, String>) {
     let bytes = glaspen_ipc::encode_string_map(&map);
@@ -8651,9 +8632,7 @@ pub extern "C" fn glaspen2_rust_settings_probe() -> i32 {
         }
     };
     let apply = |key: &str, value: &str| {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(value) {
-            let _ = apply_setting_value(key, &json_setting_value(&parsed));
-        }
+        let _ = apply_setting_value(key, &probe_setting_value(value));
     };
     apply("gridSize", "55");
     check("gridSize", unsafe { glaspen2_router_grid_size() } == 55.0);
@@ -8772,9 +8751,7 @@ pub extern "C" fn glaspen2_rust_hotkeys_probe() -> i32 {
         tracing::warn!("[hotkeys-probe] FAIL cmd+ctrl+D -> settings");
         failures += 1;
     }
-    let _ = unsafe {
-        shortcut_apply_from_json("{\"undo\":\"\"}");
-    };
+    shortcut_apply_map(BTreeMap::from([("undo".to_string(), String::new())]));
     if hotkey_action("cmd+ctrl+Z").is_some() {
         tracing::warn!("[hotkeys-probe] FAIL explicit unbind fell back");
         failures += 1;
