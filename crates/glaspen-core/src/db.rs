@@ -147,7 +147,7 @@ mod platform {
     ///
     /// 两个作用: 旧版程序打开新版写过的库时直接拒绝(而不是按旧 schema 读写出
     /// 错、把数据写坏); 迁移失败时定位到底停在哪一版。
-    pub(crate) const SCHEMA_VERSION: i32 = 4;
+    pub(crate) const SCHEMA_VERSION: i32 = 5;
 
     /// 全局库是否已初始化(测试:FFI 层测试需要一次性初始化全局 DB)
     #[cfg(test)]
@@ -456,6 +456,42 @@ mod platform {
         }
     }
 
+    /// v5 迁移: 把 `user_settings.shortcuts` 的 JSON 对象拆成 shortcuts 表。
+    /// 只在一次性迁移里读取旧 JSON; 迁移后删除该 user_settings 行。
+    async fn migrate_shortcuts_table(conn: &mut SqliteConnection) -> Result<(), String> {
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT value FROM user_settings WHERE key = 'shortcuts'")
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|e| format!("读取旧快捷键失败: {e}"))?;
+        let Some(raw) = raw else {
+            return Ok(());
+        };
+        let map: std::collections::BTreeMap<String, String> = match serde_json::from_str(&raw) {
+            Ok(serde_json::Value::Object(obj)) => obj
+                .into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+                .collect(),
+            _ => std::collections::BTreeMap::new(),
+        };
+        for (action, chord) in map {
+            sqlx::query(
+                "INSERT INTO shortcuts (action, chord) VALUES (?1, ?2)
+                 ON CONFLICT(action) DO UPDATE SET chord = excluded.chord",
+            )
+            .bind(action)
+            .bind(chord)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| format!("迁移快捷键失败: {e}"))?;
+        }
+        sqlx::query("DELETE FROM user_settings WHERE key = 'shortcuts'")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| format!("删除旧快捷键 JSON 失败: {e}"))?;
+        Ok(())
+    }
+
     /// v4 迁移: 把旧 `bubble_messages.strokes_json` 原地转成 `strokes_pb` BLOB。
     /// 只在这里读取旧 JSON; 完成后旧表被删除, 新写入/读取都不再经过 JSON。
     async fn migrate_bubble_messages_to_pb(conn: &mut SqliteConnection) -> Result<(), String> {
@@ -644,6 +680,11 @@ mod platform {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             )",
+            // 快捷键绑定: 一行一个 action, 不再是 user_settings 里的 JSON 文本。
+            "CREATE TABLE IF NOT EXISTS shortcuts (
+                action TEXT PRIMARY KEY,
+                chord TEXT NOT NULL
+            )",
             // OCR 识别结果(axum PP-OCRv6 服务, docs/ocr-api.md):
             // 每页一条最新结果, 历史结果软删保留; boxes 表为将来
             // 带坐标的文本层预留(当前 HTTP API 只返回整页文本)。
@@ -694,6 +735,7 @@ mod platform {
         // v4: bubble_messages.strokes_json(文本) → strokes_pb(protobuf BLOB)。
         // 旧库一次性迁移后删除旧表; 新库建表时已经是 BLOB 列。
         migrate_bubble_messages_to_pb(tx).await?;
+        migrate_shortcuts_table(tx).await?;
 
         // 历史迁移(老库缺这些列)。软删除:deleted_at 非 NULL 表示已删除
         // (不参与查询,可恢复);三张实体表各自记录,points/infinite_points
@@ -2640,6 +2682,69 @@ mod platform {
         r
     }
 
+    /// 读取快捷键表(action → chord); 新库/迁移后不再经过 JSON。
+    pub async fn load_shortcuts() -> std::collections::BTreeMap<String, String> {
+        let Some(pool) = DB.get() else {
+            return std::collections::BTreeMap::new();
+        };
+        load_shortcuts_with(pool).await
+    }
+
+    pub(crate) async fn load_shortcuts_with(
+        pool: &SqlitePool,
+    ) -> std::collections::BTreeMap<String, String> {
+        sqlx::query_as::<_, (String, String)>("SELECT action, chord FROM shortcuts")
+            .fetch_all(pool)
+            .await
+            .map(|rows| rows.into_iter().collect())
+            .unwrap_or_else(|e| {
+                dblog!("ERR 快捷键读取失败: {e}");
+                std::collections::BTreeMap::new()
+            })
+    }
+
+    /// 整体替换快捷键表(面板保存完整表/首次启动补默认后调用)。
+    pub async fn save_shortcuts(map: &std::collections::BTreeMap<String, String>) {
+        let Some(pool) = DB.get() else {
+            return;
+        };
+        save_shortcuts_with(pool, map).await;
+    }
+
+    pub(crate) async fn save_shortcuts_with(
+        pool: &SqlitePool,
+        map: &std::collections::BTreeMap<String, String>,
+    ) {
+        let mut tx = match pool.begin().await {
+            Ok(tx) => tx,
+            Err(e) => {
+                dblog!("ERR 快捷键事务失败: {e}");
+                return;
+            }
+        };
+        if let Err(e) = sqlx::query("DELETE FROM shortcuts").execute(&mut *tx).await {
+            dblog!("ERR 快捷键清空失败: {e}");
+            return;
+        }
+        for (action, chord) in map {
+            if let Err(e) = sqlx::query(
+                "INSERT INTO shortcuts (action, chord) VALUES (?1, ?2)",
+            )
+            .bind(action)
+            .bind(chord)
+            .execute(&mut *tx)
+            .await
+            {
+                dblog!("ERR 快捷键写入失败 {action}: {e}");
+                let _ = tx.rollback().await;
+                return;
+            }
+        }
+        if let Err(e) = tx.commit().await {
+            dblog!("ERR 快捷键提交失败: {e}");
+        }
+    }
+
     pub async fn load_setting(key: &str) -> Option<String> {
         let pool = DB.get()?;
         load_setting_with(pool, key).await
@@ -2777,7 +2882,8 @@ mod tests {
     use super::platform::{
         SCHEMA_VERSION, attach_points, backup_before_migration, backup_to_with,
         insert_bubble_message_with, last_screen_with_geometry_with, list_screens_with,
-        load_bubble_messages_with, load_setting_with, migrate_setting_keys, migrate_with,
+        load_bubble_messages_with, load_setting_with, load_shortcuts_with, migrate_setting_keys,
+        migrate_with, save_shortcuts_with,
         migrate_with_hook, next_screen_with, page_info_with, prev_screen_with, reorder_screen_with,
         restore_merge_from_with, save_setting_with, screen_stroke_version_with,
         stroke_versions_many_with, thumbnail_lookup_with, thumbnail_store_with,
@@ -3771,6 +3877,51 @@ mod tests {
             assert_eq!(msg.strokes[0].rgb, 16711736);
             assert_eq!(msg.strokes[0].gap_ms, 42);
             assert_eq!(msg.strokes[0].points[1].x, 4.5);
+            let _ = std::fs::remove_file(path);
+        });
+    }
+
+    /// v5 迁移: user_settings.shortcuts JSON → shortcuts 表, 旧行删除。
+    #[test]
+    fn shortcuts_v5_migrates_json_to_table() {
+        let _g = crate::tests::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        runtime().block_on(async {
+            let (pool, path) = raw_temp_pool().await;
+            sqlx::query("CREATE TABLE user_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO user_settings (key, value) VALUES ('shortcuts', ?1)")
+                .bind(r#"{"undo":"cmd+ctrl+Z","redo":""}"#)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("PRAGMA user_version = 4")
+                .execute(&pool)
+                .await
+                .unwrap();
+            migrate_with(&pool).await.unwrap();
+
+            let map = load_shortcuts_with(&pool).await;
+            assert_eq!(map.get("undo").map(String::as_str), Some("cmd+ctrl+Z"));
+            assert_eq!(map.get("redo").map(String::as_str), Some(""));
+            let old: Option<String> = sqlx::query_scalar(
+                "SELECT value FROM user_settings WHERE key = 'shortcuts'",
+            )
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+            assert!(old.is_none(), "旧 JSON 行应被删除");
+
+            let replaced = std::collections::BTreeMap::from([
+                ("page_next".to_string(), "cmd+ctrl+1".to_string()),
+            ]);
+            save_shortcuts_with(&pool, &replaced).await;
+            let map = load_shortcuts_with(&pool).await;
+            assert_eq!(map.len(), 1);
+            assert_eq!(map.get("page_next").map(String::as_str), Some("cmd+ctrl+1"));
             let _ = std::fs::remove_file(path);
         });
     }

@@ -5353,12 +5353,8 @@ fn apply_setting_value(key: &str, parsed: &serde_json::Value) -> i32 {
                 serde_json::from_str(&sv).unwrap_or_else(|_| serde_json::json!({}));
             let text = saved.to_string();
             shortcut_apply_from_json(&text);
-            let payload = shortcut_values_json_from_pb();
-            let k = cstr_setting("shortcuts");
-            let v = cstr_setting(&payload);
-            unsafe {
-                glaspen2_save_string_setting(k.as_ptr(), v.as_ptr());
-            }
+            let map = glaspen_core::shortcut_state::values();
+            glaspen_core::runtime().block_on(glaspen_core::db::save_shortcuts(&map));
             unsafe {
                 glaspen2_notify_settings_changed();
             }
@@ -6774,14 +6770,12 @@ fn shortcut_map_from_json(text: &str) -> BTreeMap<String, String> {
 }
 
 fn shortcut_apply_from_json(text: &str) {
-    let map = shortcut_map_from_json(text);
-    let bytes = glaspen_ipc::encode_string_map(&map);
-    let _ = glaspen2_shortcut_apply_pb(bytes.as_ptr(), bytes.len());
+    shortcut_apply_map(shortcut_map_from_json(text));
 }
 
-fn shortcut_values_json_from_pb() -> String {
-    let map = glaspen_core::shortcut_state::values();
-    serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
+fn shortcut_apply_map(map: BTreeMap<String, String>) {
+    let bytes = glaspen_ipc::encode_string_map(&map);
+    let _ = glaspen2_shortcut_apply_pb(bytes.as_ptr(), bytes.len());
 }
 
 unsafe extern "C" {
@@ -6790,22 +6784,8 @@ unsafe extern "C" {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn glaspen2_rust_load_shortcuts() {
-    let key = b"shortcuts\0";
-    let raw = unsafe { glaspen2_load_string_setting(key.as_ptr() as *const std::os::raw::c_char) };
-    if raw.is_null() {
-        shortcut_apply_from_json("{}");
-        return;
-    }
-    let text = unsafe { std::ffi::CStr::from_ptr(raw) }
-        .to_string_lossy()
-        .into_owned();
-    unsafe { glaspen2_free_c_string(raw) };
-    let json = if text.trim().is_empty() {
-        "{}".to_string()
-    } else {
-        text
-    };
-    shortcut_apply_from_json(&json);
+    let map = glaspen_core::runtime().block_on(glaspen_core::db::load_shortcuts());
+    shortcut_apply_map(map);
 }
 
 // ── R153: 时光隧道标量状态(active/尺寸/卡片数/参数/时间) ──

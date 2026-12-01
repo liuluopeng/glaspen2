@@ -432,7 +432,8 @@ pub fn db_string(effect: &SettingEffect) -> Option<String> {
         | SettingEffect::ChatUser(v)
         | SettingEffect::Language(v)
         | SettingEffect::NasUrl(v) => v.clone(),
-        SettingEffect::Shortcuts(v) => serde_json::to_string(v).ok()?,
+        // 快捷键不落在 user_settings 文本里: 由 apply_to_db 写 shortcuts 表。
+        SettingEffect::Shortcuts(_) => return None,
         SettingEffect::ChatPassword(_) | SettingEffect::HotkeyRecording(_) => return None,
     };
     Some(value)
@@ -449,15 +450,24 @@ pub fn db_string(effect: &SettingEffect) -> Option<String> {
 /// - **空 shortcuts 表不落库**:macOS = 恢复默认并回写生效表(adapter 会补写),
 ///   Windows = 忽略该消息;这里若先写 {} 会把 Windows 旧值洗掉, 故留给 adapter。
 pub fn apply_to_db(effect: &SettingEffect) {
+    if let SettingEffect::Shortcuts(table) = effect {
+        let Some(obj) = table.as_object() else {
+            return;
+        };
+        if obj.is_empty() {
+            tracing::debug!("setSetting shortcuts 空表: 由 adapter 决定落库语义, 不在此写库");
+            return;
+        }
+        let map: std::collections::BTreeMap<String, String> = obj
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+            .collect();
+        crate::runtime().block_on(crate::db::save_shortcuts(&map));
+        return;
+    }
     let Some(value) = db_string(effect) else {
         return;
     };
-    if let SettingEffect::Shortcuts(table) = effect
-        && table.as_object().is_some_and(|map| map.is_empty())
-    {
-        tracing::debug!("setSetting shortcuts 空表: 由 adapter 决定落库语义, 不在此写库");
-        return;
-    }
     let db_key = crate::settings::canonical_db_key(effect.panel_key());
     tracing::debug!(key = db_key, value = value.as_str(), "setSetting 落库");
     crate::runtime().block_on(crate::db::save_setting(db_key, &value));
@@ -899,13 +909,10 @@ mod tests {
         assert_eq!(s(eff("chatApiBase", json!("http://a:1"))), "http://a:1");
         assert_eq!(s(eff("nasUrl", json!(""))), "");
         assert_eq!(s(eff("language", json!("fr"))), "zh");
-        // shortcuts:序列化 JSON(adapter 之后会覆盖成规范化生效表)
-        let table = json!({"prevPage": "cmd+ctrl+`"});
-        let dumped = db_string(&SettingEffect::Shortcuts(table.clone())).unwrap();
+        // shortcuts 不再走 user_settings 文本: 由 apply_to_db 写 shortcuts 表。
         assert_eq!(
-            serde_json::from_str::<Value>(&dumped).unwrap(),
-            table,
-            "shortcuts 落库串必须是可回读的 JSON"
+            db_string(&SettingEffect::Shortcuts(json!({"prevPage": "cmd+ctrl+`"}))),
+            None
         );
         // 特殊键不落库(两端语义不同, 由 adapter 处理)
         assert_eq!(
@@ -922,6 +929,11 @@ mod tests {
         let mut checked = 0;
         for def in SETTINGS.iter().filter(|d| settings::is_settable(d.key)) {
             let effect = eff(def.key, sample_value(def.key));
+            if def.key == "shortcuts" {
+                assert!(db_string(&effect).is_none(), "shortcuts 应走 shortcuts 表");
+                checked += 1;
+                continue;
+            }
             assert!(
                 db_string(&effect).is_some(),
                 "{} 没有落库串: adapter 将静默丢这一项",

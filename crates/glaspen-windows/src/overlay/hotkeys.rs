@@ -437,18 +437,11 @@ fn post_reload(hwnd: HWND) {
 /// 启动: 从 user_settings 读 "shortcuts" → 合并默认 → 注册。
 /// 必须在窗口创建后、run_loop 之前(窗口线程)调用。
 pub(crate) fn init(hwnd: HWND, chat_integration: bool) {
-    let raw = glaspen_core::runtime()
-        .block_on(glaspen_core::db::load_setting("shortcuts"))
-        .unwrap_or_default();
-    let mut saved: HashMap<String, String> = serde_json::from_str::<serde_json::Value>(&raw)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .map(|o| {
-            o.into_iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut saved: HashMap<String, String> =
+        glaspen_core::runtime()
+            .block_on(glaspen_core::db::load_shortcuts())
+            .into_iter()
+            .collect();
     // 旧默认迁移只做一次(版本标记): 升级前存档里的旧默认键位换成本轮与 macOS
     // 对齐的新默认; 用户自定义的组合不动。
     let defaults_version = glaspen_core::runtime()
@@ -472,8 +465,12 @@ pub(crate) fn init(hwnd: HWND, chat_integration: bool) {
     apply_reload(hwnd);
     // 首次启动即把"补齐默认后的完整表"落库: 面板读取的永远是完整表,
     // 之后缺键(old 存档)也能稳定回退默认(与 macOS settings_json 回显一致)。
-    let json = effective_json();
-    glaspen_core::runtime().block_on(glaspen_core::db::save_setting("shortcuts", &json));
+    {
+        let reg = lock_registry();
+        let map: std::collections::BTreeMap<String, String> =
+            reg.effective.iter().map(|(a, c)| (a.clone(), c.clone())).collect();
+        glaspen_core::runtime().block_on(glaspen_core::db::save_shortcuts(&map));
+    }
     if defaults_version < SHORTCUTS_DEFAULTS_VERSION {
         glaspen_core::runtime().block_on(glaspen_core::db::save_setting(
             SHORTCUTS_DEFAULTS_VERSION_KEY,
@@ -486,16 +483,16 @@ pub(crate) fn init(hwnd: HWND, chat_integration: bool) {
 /// 可从管道线程调用: 注册动作投递到窗口线程执行。
 pub(crate) fn apply_saved_map(hwnd: HWND, saved: &HashMap<String, String>) {
     let effective = build_effective_saved(saved);
-    let json = {
+    let map: std::collections::BTreeMap<String, String> = {
         let mut reg = lock_registry();
         if reg.hwnd == 0 {
             reg.hwnd = hwnd.0 as isize;
         }
         reg.effective = effective;
-        effective_json_locked(&reg)
+        reg.effective.iter().map(|(a, c)| (a.clone(), c.clone())).collect()
     };
-    glaspen_core::runtime().block_on(glaspen_core::db::save_setting("shortcuts", &json));
-    tracing::info!("[hotkey] 面板已保存新绑定: {json}");
+    glaspen_core::runtime().block_on(glaspen_core::db::save_shortcuts(&map));
+    tracing::info!("[hotkey] 面板已保存新绑定: {map:?}");
     post_reload(hwnd);
 }
 
