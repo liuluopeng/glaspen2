@@ -188,24 +188,6 @@ pub fn encode_setting_value(value: &crate::proto::SettingValue) -> Vec<u8> {
     value.encode_to_vec()
 }
 
-pub fn setting_value_to_json(value: &crate::proto::SettingValue) -> serde_json::Value {
-    use crate::proto::setting_value::Value;
-    match &value.value {
-        None => serde_json::Value::Null,
-        Some(Value::BoolValue(v)) => serde_json::Value::Bool(*v),
-        Some(Value::IntValue(v)) => serde_json::Value::Number((*v).into()),
-        Some(Value::DoubleValue(v)) => serde_json::Number::from_f64(*v)
-            .map_or(serde_json::Value::Null, serde_json::Value::Number),
-        Some(Value::StringValue(v)) => serde_json::Value::String(v.clone()),
-        Some(Value::MapValue(map)) => serde_json::Value::Object(
-            map.values
-                .iter()
-                .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
-                .collect(),
-        ),
-    }
-}
-
 pub fn json_to_setting_value(value: &serde_json::Value) -> crate::proto::SettingValue {
     use crate::proto::setting_value::Value;
     let value = match value {
@@ -588,90 +570,6 @@ pub fn encode_ui_config_frame(request_id: u64, text: &str) -> Vec<u8> {
     encode_frame(&frame)
 }
 
-pub fn app_settings_from_json(v: &serde_json::Value) -> crate::proto::AppSettings {
-    crate::proto::AppSettings {
-        color: settings_i32(v, "color"),
-        width: settings_i32(v, "width"),
-        launch_at_login: settings_bool(v, "launchAtLogin"),
-        frosted_glass: settings_bool(v, "frostedGlass"),
-        grid: settings_bool(v, "grid"),
-        grid_follow_strokes: settings_bool(v, "gridFollowStrokes"),
-        glass_follow_strokes: settings_bool(v, "glassFollowStrokes"),
-        soft_shadow: settings_bool(v, "softShadow"),
-        invert_ink: settings_bool(v, "invertInk"),
-        notebook_style: settings_bool(v, "notebookStyle"),
-        panel_transparent: settings_bool(v, "panelTransparent"),
-        invert_fps: settings_i32(v, "invertFps"),
-        pressure_monitor: settings_bool(v, "pressureMonitor"),
-        outline: settings_bool(v, "outline"),
-        infinite_canvas: settings_bool(v, "infiniteCanvas"),
-        minimap: settings_bool(v, "minimap"),
-        grid_size: settings_f64(v, "gridSize"),
-        grid_divider: settings_i32(v, "gridDivider"),
-        flip_effect: settings_i32(v, "flipEffect"),
-        gif_fps: settings_i32(v, "gifFps"),
-        gif_resolution: settings_f64(v, "gifResolution"),
-        gif_speed: settings_f64(v, "gifSpeed"),
-        gif_end_mode: settings_i32(v, "gifEndMode"),
-        chat_api_base: settings_string(v, "chatApiBase"),
-        chat_user: settings_string(v, "chatUser"),
-        chat_has_password: settings_bool(v, "chatHasPassword"),
-        chat_integration: settings_bool(v, "chatIntegration"),
-        show_free_canvas: settings_bool(v, "showFreeCanvas"),
-        show_bubble_tab: settings_bool(v, "showBubbleTab"),
-        bubble_replay_speed: settings_i32(v, "bubbleReplaySpeed"),
-        bubble_replay_hold_last: settings_bool(v, "bubbleReplayHoldLast"),
-        bubble_replay_auto: settings_bool(v, "bubbleReplayAuto"),
-        bubble_auto_new_page: settings_bool(v, "bubbleAutoNewPage"),
-        nas_url: settings_string(v, "nasUrl"),
-        share_canvas: settings_bool(v, "shareCanvas"),
-        language: settings_string(v, "language"),
-        shortcuts: settings_shortcuts(v, "shortcuts"),
-    }
-}
-
-pub fn app_settings_to_json(s: &crate::proto::AppSettings) -> serde_json::Value {
-    serde_json::json!({
-        "color": s.color,
-        "width": s.width,
-        "launchAtLogin": s.launch_at_login,
-        "frostedGlass": s.frosted_glass,
-        "grid": s.grid,
-        "gridFollowStrokes": s.grid_follow_strokes,
-        "glassFollowStrokes": s.glass_follow_strokes,
-        "softShadow": s.soft_shadow,
-        "invertInk": s.invert_ink,
-        "notebookStyle": s.notebook_style,
-        "panelTransparent": s.panel_transparent,
-        "invertFps": s.invert_fps,
-        "pressureMonitor": s.pressure_monitor,
-        "outline": s.outline,
-        "infiniteCanvas": s.infinite_canvas,
-        "minimap": s.minimap,
-        "gridSize": s.grid_size,
-        "gridDivider": s.grid_divider,
-        "flipEffect": s.flip_effect,
-        "gifFps": s.gif_fps,
-        "gifResolution": s.gif_resolution,
-        "gifSpeed": s.gif_speed,
-        "gifEndMode": s.gif_end_mode,
-        "chatApiBase": s.chat_api_base,
-        "chatUser": s.chat_user,
-        "chatHasPassword": s.chat_has_password,
-        "chatIntegration": s.chat_integration,
-        "showFreeCanvas": s.show_free_canvas,
-        "showBubbleTab": s.show_bubble_tab,
-        "bubbleReplaySpeed": s.bubble_replay_speed,
-        "bubbleReplayHoldLast": s.bubble_replay_hold_last,
-        "bubbleReplayAuto": s.bubble_replay_auto,
-        "bubbleAutoNewPage": s.bubble_auto_new_page,
-        "nasUrl": s.nas_url,
-        "shareCanvas": s.share_canvas,
-        "language": s.language,
-        "shortcuts": serde_json::to_string(&s.shortcuts).unwrap_or_else(|_| "{}".to_string()),
-    })
-}
-
 pub fn encode_settings_frame_from(request_id: u64, settings: proto::AppSettings) -> Vec<u8> {
     let frame = Frame {
         protocol_version: PROTOCOL_VERSION,
@@ -689,42 +587,6 @@ pub fn encode_settings_frame_from(request_id: u64, settings: proto::AppSettings)
 }
 
 pub fn encode_settings_changed_frame_from(settings: proto::AppSettings) -> Vec<u8> {
-    let frame = Frame {
-        protocol_version: PROTOCOL_VERSION,
-        request_id: 0,
-        body: Some(proto::frame::Body::SettingsChanged(
-            proto::SettingsChanged {
-                snapshot: Some(proto::SettingsSnapshot {
-                    settings: Some(settings),
-                    metadata: Default::default(),
-                }),
-            },
-        )),
-    };
-    encode_frame(&frame)
-}
-
-pub fn encode_settings_frame(request_id: u64, json: &str) -> Vec<u8> {
-    let value: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
-    let settings = app_settings_from_json(&value);
-    let frame = Frame {
-        protocol_version: PROTOCOL_VERSION,
-        request_id,
-        body: Some(proto::frame::Body::SettingsSnapshotResponse(
-            proto::SettingsSnapshotResponse {
-                snapshot: Some(proto::SettingsSnapshot {
-                    settings: Some(settings),
-                    metadata: Default::default(),
-                }),
-            },
-        )),
-    };
-    encode_frame(&frame)
-}
-
-pub fn encode_settings_changed_frame(json: &str) -> Vec<u8> {
-    let value: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
-    let settings = app_settings_from_json(&value);
     let frame = Frame {
         protocol_version: PROTOCOL_VERSION,
         request_id: 0,
@@ -1009,7 +871,7 @@ pub fn decode_page_list_frame(bytes: &[u8]) -> Result<Vec<(i64, i32, i32)>, Fram
         .collect())
 }
 
-pub fn decode_settings_frame(bytes: &[u8]) -> Result<serde_json::Value, FrameError> {
+pub fn decode_settings_typed(bytes: &[u8]) -> Result<crate::proto::AppSettings, FrameError> {
     let frame = decode_frame(bytes)?;
     let snapshot = match frame.body {
         Some(proto::frame::Body::SettingsSnapshotResponse(resp)) => resp.snapshot,
@@ -1021,12 +883,9 @@ pub fn decode_settings_frame(bytes: &[u8]) -> Result<serde_json::Value, FrameErr
             "期望 SettingsSnapshotResponse".to_string(),
         ));
     };
-    let Some(settings) = snapshot.settings else {
-        return Err(FrameError::Decode(
-            "SettingsSnapshot 缺少 settings".to_string(),
-        ));
-    };
-    Ok(app_settings_to_json(&settings))
+    snapshot
+        .settings
+        .ok_or_else(|| FrameError::Decode("SettingsSnapshot 缺少 settings".to_string()))
 }
 
 #[cfg(test)]
@@ -1127,26 +986,14 @@ mod tests {
 
     #[test]
     fn typed_settings_frame_roundtrip() {
-        let bytes = encode_settings_frame(7, r#"{"grid":true,"gridSize":80,"language":"zh"}"#);
-        let value = decode_settings_frame(&bytes).unwrap();
-        assert_eq!(value["grid"], true);
-        assert_eq!(value["gridSize"], 80.0);
-        assert_eq!(value["language"], "zh");
-    }
-
-    #[test]
-    fn setting_value_json_roundtrip() {
-        for value in [
-            serde_json::json!(true),
-            serde_json::json!(false),
-            serde_json::json!(25),
-            serde_json::json!(3.5),
-            serde_json::json!("zh"),
-            serde_json::json!({"undo": "cmd+ctrl+Z"}),
-        ] {
-            let setting = json_to_setting_value(&value);
-            assert_eq!(setting_value_to_json(&setting), value);
-        }
+        let settings = crate::proto::AppSettings {
+            grid: true,
+            grid_size: 80.0,
+            language: "zh".to_string(),
+            ..Default::default()
+        };
+        let bytes = encode_settings_frame_from(7, settings.clone());
+        assert_eq!(decode_settings_typed(&bytes).unwrap(), settings);
     }
 
     #[test]

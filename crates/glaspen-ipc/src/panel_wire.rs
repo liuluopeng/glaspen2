@@ -281,7 +281,10 @@ mod tests {
         };
         assert_eq!(*request_id, 9);
         assert_eq!(key, "grid");
-        assert_eq!(value, &serde_json::json!(true));
+        assert!(matches!(
+            value.value,
+            Some(crate::proto::setting_value::Value::BoolValue(true))
+        ));
     }
 
     #[test]

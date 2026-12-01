@@ -208,11 +208,11 @@ fn main() {
         #[cfg(target_os = "macos")]
         {
             let bytes = glaspen_macos::macos_shell::settings_snapshot_pb();
-            let Ok(data) = glaspen_ipc::decode_settings_frame(&bytes) else {
+            let Ok(data) = glaspen_ipc::decode_settings_typed(&bytes) else {
                 println!("MACOS_API_PROBE pb=invalid");
                 std::process::exit(1);
             };
-            let grid = data.get("gridSize").is_some();
+            let grid = data.grid_size > 0.0;
             println!(
                 "MACOS_API_PROBE len={} kind=settings grid={grid}",
                 bytes.len()
