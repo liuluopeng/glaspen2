@@ -147,7 +147,7 @@ mod platform {
     ///
     /// 两个作用: 旧版程序打开新版写过的库时直接拒绝(而不是按旧 schema 读写出
     /// 错、把数据写坏); 迁移失败时定位到底停在哪一版。
-    pub(crate) const SCHEMA_VERSION: i32 = 3;
+    pub(crate) const SCHEMA_VERSION: i32 = 4;
 
     /// 全局库是否已初始化(测试:FFI 层测试需要一次性初始化全局 DB)
     #[cfg(test)]
@@ -456,6 +456,57 @@ mod platform {
         }
     }
 
+    /// v4 迁移: 把旧 `bubble_messages.strokes_json` 原地转成 `strokes_pb` BLOB。
+    /// 只在这里读取旧 JSON; 完成后旧表被删除, 新写入/读取都不再经过 JSON。
+    async fn migrate_bubble_messages_to_pb(conn: &mut SqliteConnection) -> Result<(), String> {
+        let cols = sqlx::query("PRAGMA table_info(bubble_messages)")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|e| format!("读取 bubble_messages 表结构失败: {e}"))?;
+        let names: Vec<String> = cols
+            .iter()
+            .filter_map(|r| r.try_get::<String, _>("name").ok())
+            .collect();
+        if !names.iter().any(|n| n == "strokes_json") {
+            return Ok(());
+        }
+        if names.iter().any(|n| n == "strokes_pb") {
+            return exec(conn, "ALTER TABLE bubble_messages DROP COLUMN strokes_json").await;
+        }
+        exec(conn, "ALTER TABLE bubble_messages RENAME TO bubble_messages_json_v3").await?;
+        exec(
+            conn,
+            "CREATE TABLE bubble_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                device TEXT NOT NULL,
+                ts_ms INTEGER NOT NULL,
+                strokes_pb BLOB NOT NULL
+            )",
+        )
+        .await?;
+        let rows = sqlx::query_as::<_, (i64, String, i64, String)>(
+            "SELECT id, device, ts_ms, strokes_json FROM bubble_messages_json_v3 ORDER BY id",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|e| format!("读取旧气泡消息失败: {e}"))?;
+        for (id, device, ts_ms, json) in rows {
+            let pb = crate::export::bubbles::legacy_strokes_json_to_pb(&json).unwrap_or_default();
+            sqlx::query(
+                "INSERT INTO bubble_messages (id, device, ts_ms, strokes_pb) VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(device)
+            .bind(ts_ms)
+            .bind(pb)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| format!("迁移气泡消息 {id} 失败: {e}"))?;
+        }
+        exec(conn, "DROP TABLE bubble_messages_json_v3").await?;
+        Ok(())
+    }
+
     /// 加列迁移:先查 PRAGMA 再决定要不要 ALTER。
     ///
     /// 原来这些语句是 `ALTER TABLE ... .ok()`, 列已存在时确实要忽略, 但
@@ -633,12 +684,16 @@ mod platform {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 device TEXT NOT NULL,
                 ts_ms INTEGER NOT NULL,
-                strokes_json TEXT NOT NULL
+                strokes_pb BLOB NOT NULL
             )",
         ] {
             exec(tx, sql).await?;
         }
         injected_failure(fail_at, 1)?;
+
+        // v4: bubble_messages.strokes_json(文本) → strokes_pb(protobuf BLOB)。
+        // 旧库一次性迁移后删除旧表; 新库建表时已经是 BLOB 列。
+        migrate_bubble_messages_to_pb(tx).await?;
 
         // 历史迁移(老库缺这些列)。软删除:deleted_at 非 NULL 表示已删除
         // (不参与查询,可恢复);三张实体表各自记录,points/infinite_points
@@ -2160,12 +2215,12 @@ mod platform {
 
     // ── 气泡消息(手写消息回顾历史) ──
 
-    /// 一条已完结的气泡消息。strokes_json 与面板 messages[].strokes 同构。
+    /// 一条已完结的气泡消息。strokes_pb = `BubbleMessage` protobuf 的 strokes 段。
     pub struct BubbleMessageRow {
         pub id: i64,
         pub device: String,
         pub ts_ms: i64,
-        pub strokes_json: String,
+        pub strokes_pb: Vec<u8>,
     }
 
     /// 最近 limit 条气泡消息, 按 id 升序返回(面板按时间从上到下)。
@@ -2183,8 +2238,8 @@ mod platform {
         if limit <= 0 {
             return Vec::new();
         }
-        let rows = sqlx::query_as::<_, (i64, String, i64, String)>(
-            "SELECT id, device, ts_ms, strokes_json FROM bubble_messages              ORDER BY id DESC LIMIT ?1",
+        let rows = sqlx::query_as::<_, (i64, String, i64, Vec<u8>)>(
+            "SELECT id, device, ts_ms, strokes_pb FROM bubble_messages              ORDER BY id DESC LIMIT ?1",
         )
         .bind(limit)
         .fetch_all(pool)
@@ -2195,11 +2250,11 @@ mod platform {
         });
         rows.into_iter()
             .rev()
-            .map(|(id, device, ts_ms, strokes_json)| BubbleMessageRow {
+            .map(|(id, device, ts_ms, strokes_pb)| BubbleMessageRow {
                 id,
                 device,
                 ts_ms,
-                strokes_json,
+                strokes_pb,
             })
             .collect()
     }
@@ -2209,10 +2264,10 @@ mod platform {
     pub async fn insert_bubble_message(
         device: &str,
         ts_ms: u64,
-        strokes_json: &str,
+        strokes_pb: &[u8],
     ) -> Option<i64> {
         let pool = DB.get()?;
-        insert_bubble_message_with(pool, device, ts_ms, strokes_json).await
+        insert_bubble_message_with(pool, device, ts_ms, strokes_pb).await
     }
 
     /// 测试专用: 清空全局测试库里的气泡消息(气泡历史测试之间隔离)。
@@ -2229,14 +2284,14 @@ mod platform {
         pool: &SqlitePool,
         device: &str,
         ts_ms: u64,
-        strokes_json: &str,
+        strokes_pb: &[u8],
     ) -> Option<i64> {
         match sqlx::query_scalar::<_, i64>(
-            "INSERT INTO bubble_messages (device, ts_ms, strokes_json)              VALUES (?1, ?2, ?3) RETURNING id",
+            "INSERT INTO bubble_messages (device, ts_ms, strokes_pb)              VALUES (?1, ?2, ?3) RETURNING id",
         )
         .bind(device)
         .bind(ts_ms as i64)
-        .bind(strokes_json)
+        .bind(strokes_pb)
         .fetch_optional(pool)
         .await
         {
@@ -3665,6 +3720,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// v4 迁移: 旧 strokes_json 文本转为 strokes_pb BLOB, 旧列/表消失。
+    #[test]
+    fn bubble_messages_v4_migrates_json_to_pb() {
+        let _g = crate::tests::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        runtime().block_on(async {
+            let (pool, path) = raw_temp_pool().await;
+            sqlx::query(
+                "CREATE TABLE bubble_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    device TEXT NOT NULL,
+                    ts_ms INTEGER NOT NULL,
+                    strokes_json TEXT NOT NULL
+                )",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO bubble_messages (device, ts_ms, strokes_json) VALUES ('dev', 123, ?1)",
+            )
+            .bind(r#"[{"rgb":16711736,"w":1.5,"g":42,"pts":[1.0,2.0,3.0,4.5,5.5,6.5]}]"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("PRAGMA user_version = 3")
+                .execute(&pool)
+                .await
+                .unwrap();
+            migrate_with(&pool).await.unwrap();
+
+            let cols: Vec<String> = sqlx::query("PRAGMA table_info(bubble_messages)")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .filter_map(|r| sqlx::Row::try_get::<String, _>(r, "name").ok())
+                .collect();
+            assert!(cols.iter().any(|c| c == "strokes_pb"));
+            assert!(!cols.iter().any(|c| c == "strokes_json"));
+
+            let rows = load_bubble_messages_with(&pool, 10).await;
+            assert_eq!(rows.len(), 1);
+            use prost::Message;
+            let msg = glaspen_ipc::proto::BubbleMessage::decode(rows[0].strokes_pb.as_slice())
+                .expect("迁移后应为合法 protobuf");
+            assert_eq!(msg.strokes.len(), 1);
+            assert_eq!(msg.strokes[0].rgb, 16711736);
+            assert_eq!(msg.strokes[0].gap_ms, 42);
+            assert_eq!(msg.strokes[0].points[1].x, 4.5);
+            let _ = std::fs::remove_file(path);
+        });
+    }
+
     /// 气泡消息落库/按最近 N 条升序读回; limit=0 返回空。
     #[test]
     fn bubble_messages_insert_and_load() {
@@ -3675,10 +3785,10 @@ mod tests {
             let (pool, path) = raw_temp_pool().await;
             migrate_with(&pool).await.unwrap();
 
-            let first = insert_bubble_message_with(&pool, "dev-a", 1_000, r#"[{"rgb":1}]"#)
+            let first = insert_bubble_message_with(&pool, "dev-a", 1_000, b"first-pb-blob")
                 .await
                 .expect("第一条应写入");
-            let second = insert_bubble_message_with(&pool, "dev-b", 2_000, "[]")
+            let second = insert_bubble_message_with(&pool, "dev-b", 2_000, b"second-pb-blob")
                 .await
                 .expect("第二条应写入");
             assert!(second > first);
@@ -3689,7 +3799,7 @@ mod tests {
             assert_eq!(rows[0].id, first);
             assert_eq!(rows[0].device, "dev-a");
             assert_eq!(rows[0].ts_ms, 1_000);
-            assert_eq!(rows[0].strokes_json, r#"[{"rgb":1}]"#);
+            assert!(!rows[0].strokes_pb.is_empty());
             assert_eq!(rows[1].id, second);
 
             // 只取最近一条

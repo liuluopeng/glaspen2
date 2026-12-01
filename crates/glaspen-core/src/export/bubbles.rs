@@ -25,7 +25,7 @@
 //! 已完结的消息落 SQLite 表 `bubble_messages`(整条 strokes JSON 一行),
 //! 启动时恢复最近 MAX_MSGS 条; 进程退出时把未完结段 flush 落库。
 
-use serde_json::{Value, json};
+use prost::Message;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -247,52 +247,78 @@ pub fn on_stroke_committed() {
     g.last_activity = Some(Instant::now());
 }
 
-/// 一笔气泡笔迹 → 面板/DB 共用的 JSON 形状(rgb/w/g/pts 平铺)。
-fn stroke_value(s: &BubbleStroke) -> Value {
-    json!({
-        "rgb": s.rgb,
-        "w": s.width_scale,
-        "g": s.gap_ms,
-        "pts": s.pts.iter().flat_map(|&(x, y, w)| [x, y, w]).collect::<Vec<f64>>(),
-    })
+fn stroke_to_proto(s: &BubbleStroke) -> glaspen_ipc::proto::BubbleStroke {
+    glaspen_ipc::proto::BubbleStroke {
+        rgb: s.rgb,
+        width_scale: s.width_scale,
+        gap_ms: s.gap_ms,
+        points: s
+            .pts
+            .iter()
+            .map(|&(x, y, width)| glaspen_ipc::proto::BubblePoint { x, y, width })
+            .collect(),
+    }
 }
 
-/// 一条消息的 strokes 数组 → 紧凑 JSON(DB 的 strokes_json 列)。
-fn encode_strokes(strokes: &[BubbleStroke]) -> String {
-    let arr: Vec<Value> = strokes.iter().map(stroke_value).collect();
-    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string())
+/// 一条消息的 strokes 数组 → protobuf BLOB(`bubble_messages.strokes_pb`)。
+fn encode_strokes(strokes: &[BubbleStroke]) -> Vec<u8> {
+    let msg = glaspen_ipc::proto::BubbleMessage {
+        strokes: strokes.iter().map(stroke_to_proto).collect(),
+        ..Default::default()
+    };
+    msg.encode_to_vec()
 }
 
-/// 反向解析; 损坏/不完整的数据跳过(不阻断其余历史消息)。
-fn decode_strokes(payload: &str) -> Vec<BubbleStroke> {
-    let Ok(v) = serde_json::from_str::<Value>(payload) else {
+fn decode_strokes(payload: &[u8]) -> Vec<BubbleStroke> {
+    let Ok(msg) = glaspen_ipc::proto::BubbleMessage::decode(payload) else {
         return Vec::new();
     };
-    let Some(arr) = v.as_array() else {
-        return Vec::new();
-    };
-    arr.iter()
+    msg.strokes
+        .into_iter()
         .filter_map(|s| {
-            let rgb = s.get("rgb")?.as_u64()? as u32;
-            let width_scale = s.get("w").and_then(Value::as_f64).unwrap_or(1.0);
-            let gap_ms = s.get("g").and_then(Value::as_u64).unwrap_or(0);
-            let pts_v = s.get("pts")?.as_array()?;
-            let mut pts = Vec::with_capacity(pts_v.len() / 3);
-            for chunk in pts_v.as_chunks::<3>().0 {
-                pts.push((chunk[0].as_f64()?, chunk[1].as_f64()?, chunk[2].as_f64()?));
-            }
+            let pts: Vec<(f64, f64, f64)> = s
+                .points
+                .into_iter()
+                .map(|p| (p.x, p.y, p.width))
+                .collect();
             if pts.is_empty() {
-                None
-            } else {
-                Some(BubbleStroke {
-                    rgb,
-                    width_scale,
-                    pts,
-                    gap_ms,
-                })
+                return None;
             }
+            Some(BubbleStroke {
+                rgb: s.rgb,
+                width_scale: s.width_scale,
+                gap_ms: s.gap_ms,
+                pts,
+            })
         })
         .collect()
+}
+
+/// 旧库迁移专用: 把 v3 的 `strokes_json` 文本解码后重新编码成 protobuf BLOB。
+/// 只在一次性 schema 迁移中读取旧 JSON; 新写入和读取都不再经过 JSON。
+pub(crate) fn legacy_strokes_json_to_pb(payload: &str) -> Option<Vec<u8>> {
+    let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let arr = v.as_array()?;
+    let mut strokes = Vec::new();
+    for s in arr {
+        let rgb = s.get("rgb")?.as_u64()? as u32;
+        let width_scale = s.get("w").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
+        let gap_ms = s.get("g").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let pts_v = s.get("pts")?.as_array()?;
+        let mut pts = Vec::with_capacity(pts_v.len() / 3);
+        for chunk in pts_v.as_chunks::<3>().0 {
+            pts.push((chunk[0].as_f64()?, chunk[1].as_f64()?, chunk[2].as_f64()?));
+        }
+        if !pts.is_empty() {
+            strokes.push(BubbleStroke {
+                rgb,
+                width_scale,
+                gap_ms,
+                pts,
+            });
+        }
+    }
+    Some(encode_strokes(&strokes))
 }
 
 /// 把进行中的段结为一条消息, 并落库(bubble_messages)。
@@ -361,7 +387,7 @@ pub fn load_from_db() {
         if by_id.contains_key(&id) {
             continue;
         }
-        let strokes = decode_strokes(&row.strokes_json);
+        let strokes = decode_strokes(&row.strokes_pb);
         if strokes.is_empty() {
             continue;
         }
@@ -607,9 +633,9 @@ mod tests {
         g.loaded = true;
     }
 
-    /// strokes JSON 与 DB 列同构: encode → decode 保真, 坏数据不 panic。
+    /// protobuf BLOB encode → decode 保真, 坏数据不 panic。
     #[test]
-    fn strokes_json_roundtrip() {
+    fn strokes_pb_roundtrip() {
         let s = BubbleStroke {
             rgb: 0xFF0038,
             width_scale: 1.5,
@@ -623,8 +649,8 @@ mod tests {
         assert_eq!(back[0].width_scale, 1.5);
         assert_eq!(back[0].gap_ms, 42);
         assert_eq!(back[0].pts, s.pts);
-        assert!(decode_strokes("{not json").is_empty());
-        assert!(decode_strokes("[]").is_empty());
+        assert!(decode_strokes(b"not protobuf").is_empty());
+        assert!(decode_strokes(b"").is_empty());
     }
 
     /// 端到端: 结段落库 → 清空内存 → load_from_db 恢复(同一条 id/内容)。
