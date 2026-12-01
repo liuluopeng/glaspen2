@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-const SYNC_PATH: &str = "/api/glaspen/view/sync";
+use glaspen_chat::sync_pb;
+use glaspen_chat::sync_pb::SyncRequest;
+use glaspen_chat::sync_pb::twin_sync_client::TwinSyncClient;
+
 const PAGE_BATCH: usize = 4;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -110,69 +113,104 @@ fn api_base() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn sync_url(base: &str) -> String {
-    if let Ok(v) = std::env::var("GLASPEN_VIEWER_SYNC_URL") {
-        let v = v.trim().to_string();
-        if !v.is_empty() {
-            return v;
-        }
-    }
-    format!("{base}{SYNC_PATH}")
-}
-
 fn token() -> Option<String> {
     crate::runtime().block_on(glaspen_chat::auth::token())
 }
 
-fn post_json(url: &str, token: &str, payload: &Value) -> Result<Value, String> {
-    let bytes = serde_json::to_vec(payload).map_err(|e| format!("序列化失败: {e}"))?;
-    let tls = ureq::tls::TlsConfig::builder()
-        .disable_verification(true)
-        .build();
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build(),
+fn grpc_endpoint() -> Option<String> {
+    for key in ["GLASPEN_VIEWER_GRPC_ENDPOINT", "GLASPEN_CHAT_ENDPOINT"] {
+        if let Ok(v) = std::env::var(key) {
+            let v = v.trim().to_string();
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    // 历史配置只有 HTTP 基址；dev 23001→gRPC 50053，prod 23000→50051。
+    let base = api_base()?;
+    let rest = base
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let hostport = rest.split('/').next()?.trim();
+    if hostport.is_empty() {
+        return None;
+    }
+    let (host, port) = match hostport.rsplit_once(':') {
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => (h, Some(p)),
+        _ => (hostport, None),
+    };
+    let mapped = match port {
+        Some("23001") => "50053",
+        Some("23000") => "50051",
+        Some(p) => p,
+        None => "50051",
+    };
+    Some(format!("http://{host}:{mapped}"))
+}
+
+async fn grpc_sync(token: &str, req: SyncRequest) -> Result<Value, String> {
+    let endpoint = grpc_endpoint()
+        .ok_or_else(|| "未配置数字孪生 gRPC 地址（GLASPEN_VIEWER_GRPC_ENDPOINT）".to_string())?;
+    let mut client = TwinSyncClient::connect(endpoint.clone())
+        .await
+        .map_err(|e| format!("连接 {endpoint} 失败: {e}"))?;
+    let mut r = tonic::Request::new(req);
+    r.metadata_mut().insert(
+        "authorization",
+        format!("Bearer {token}")
+            .parse()
+            .map_err(|_| "token 含非法字符".to_string())?,
     );
-    let mut cur = std::io::Cursor::new(bytes);
-    let mut resp = agent
-        .post(url)
-        .header("Authorization", format!("Bearer {token}"))
-        .header("Content-Type", "application/json")
-        .send(ureq::SendBody::from_reader(&mut cur))
-        .map_err(|e| {
-            if let ureq::Error::StatusCode(401) | ureq::Error::StatusCode(403) = &e {
-                // 涂鸦身份 token 过期/被登出：清缓存，下一轮重新登录
+    let reply = match client.sync(r).await {
+        Ok(resp) => resp.into_inner(),
+        Err(status) => {
+            if status.code() == tonic::Code::Unauthenticated {
                 glaspen_chat::auth::invalidate();
             }
-            format!("POST {url} 失败: {e}")
-        })?;
-    let text = resp
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("读取同步应答失败: {e}"))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("同步应答非法 JSON: {e}"))?;
-    if v.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err(v
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("服务端未返回 ok")
-            .to_string());
+            return Err(format!("gRPC TwinSync 失败: {status}"));
+        }
+    };
+    if !reply.ok {
+        return Err(if reply.error.is_empty() {
+            "服务端未返回 ok".to_string()
+        } else {
+            reply.error
+        });
     }
-    Ok(v)
+    Ok(json!({
+        "ok": true,
+        "pages": reply.pages,
+        "strokes": reply.strokes,
+        "page_count": reply.page_count,
+        "stroke_count": reply.stroke_count,
+        "canvas_stroke_count": reply.canvas_stroke_count,
+    }))
 }
 
-fn stroke_json(s: &crate::db::StrokeData) -> Value {
-    json!({
-        "stroke_id": s.id,
-        "color": [s.r, s.g, s.b],
-        "width_scale": s.width_scale,
-        "points": s.points.iter().map(|(x, y, w, t)| json!([x, y, w, t])).collect::<Vec<_>>(),
-    })
+fn sync_request(token: &str, req: SyncRequest) -> Result<Value, String> {
+    crate::runtime().block_on(grpc_sync(token, req))
 }
 
-fn page_payload(id: i64, count: i64) -> Value {
+fn stroke_payload(s: &crate::db::StrokeData) -> sync_pb::StrokePayload {
+    sync_pb::StrokePayload {
+        stroke_id: s.id,
+        color: vec![s.r, s.g, s.b],
+        width_scale: s.width_scale,
+        points: s
+            .points
+            .iter()
+            .map(|(x, y, w, t)| sync_pb::StrokePoint {
+                x: *x,
+                y: *y,
+                w: *w,
+                t: *t,
+            })
+            .collect(),
+    }
+}
+
+fn page_payload(id: i64, count: i64) -> sync_pb::PagePayload {
     let (page, strokes) = crate::runtime().block_on(async move {
         let page = crate::db::viewer_page(id).await;
         let strokes = if page.is_some() {
@@ -183,41 +221,44 @@ fn page_payload(id: i64, count: i64) -> Value {
         (page, strokes)
     });
     let page = page.unwrap_or((id, 0, 0, 0, 0.0, 0, count, 0));
-    json!({
-        "page_id": page.0,
-        "w": page.1,
-        "h": page.2,
-        "order_index": page.3,
-        "created_at": page.4,
-        "edited": page.5 != 0,
-        "stroke_count": page.6,
-        "strokes": strokes.iter().map(stroke_json).collect::<Vec<_>>(),
-    })
+    sync_pb::PagePayload {
+        page_id: page.0,
+        w: page.1,
+        h: page.2,
+        order_index: page.3,
+        created_at: page.4,
+        edited: page.5 != 0,
+        stroke_count: page.6,
+        strokes: strokes.iter().map(stroke_payload).collect(),
+    }
 }
 
-fn catalog_json(pages: &[(i64, i32, i32, i64, f64, i64, i64, i64)]) -> (Vec<Value>, String) {
+fn catalog_pages(
+    pages: &[(i64, i32, i32, i64, f64, i64, i64, i64)],
+) -> (Vec<sync_pb::CatalogPage>, String) {
     let mut out = Vec::with_capacity(pages.len());
     let mut sig = String::new();
-    for (id, w, h, order, created, _edited, count, _max) in pages {
-        out.push(json!({
-            "page_id": id, "w": w, "h": h,
-            "order_index": order, "created_at": created,
-            "edited": *_edited != 0, "stroke_count": count,
-        }));
+    for (id, w, h, order, created, edited, count, _max) in pages {
+        out.push(sync_pb::CatalogPage {
+            page_id: *id,
+            w: *w,
+            h: *h,
+            order_index: *order,
+            created_at: *created,
+            edited: *edited != 0,
+            stroke_count: *count,
+        });
         sig.push_str(&format!("{id}:{w}:{h}:{order}:{created};"));
     }
     (out, sig)
 }
 
 fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
-    let base = api_base()
-        .ok_or_else(|| "未配置 chat_api_base / GLASPEN_API_BASE（no-auth）".to_string())?;
     let token = token().ok_or_else(|| "未配置涂鸦身份（no-auth）".to_string())?;
-    let url = sync_url(&base);
     let device = crate::device::device_uuid();
 
     let pages = crate::runtime().block_on(crate::db::viewer_pages());
-    let (catalog, catalog_sig) = catalog_json(&pages);
+    let (catalog, catalog_sig) = catalog_pages(&pages);
     let current: BTreeMap<i64, PageSig> = pages
         .iter()
         .map(|(id, _w, _h, order, _created, edited, count, max_id)| {
@@ -262,14 +303,16 @@ fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
 
     // 结构变化：先送完整 catalog（full_catalog=true 让服务端清理已删页）
     if structural {
-        let payload = json!({
-            "device_uuid": device,
-            "full_catalog": true,
-            "catalog": catalog,
-            "pages": [],
-        });
-        let resp = post_json(&url, &token, &payload)?;
-        let _ = resp;
+        let _ = sync_request(
+            &token,
+            SyncRequest {
+                device_uuid: device.clone(),
+                full_catalog: true,
+                catalog: catalog.clone(),
+                pages: Vec::new(),
+                canvas: None,
+            },
+        )?;
     }
 
     // 变化页分批：每页整页全量笔迹
@@ -279,34 +322,37 @@ fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
         for id in group {
             let count = current.get(id).map(|s| s.count).unwrap_or(0);
             let p = page_payload(*id, count);
-            strokes_sent += p
-                .get("strokes")
-                .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
+            strokes_sent += p.strokes.len();
             pages_payload.push(p);
         }
-        let payload = json!({
-            "device_uuid": device,
-            "full_catalog": false,
-            "catalog": [],
-            "pages": pages_payload,
-        });
-        post_json(&url, &token, &payload)?;
+        sync_request(
+            &token,
+            SyncRequest {
+                device_uuid: device.clone(),
+                full_catalog: false,
+                catalog: Vec::new(),
+                pages: pages_payload,
+                canvas: None,
+            },
+        )?;
         pages_sent += group.len();
     }
 
     if canvas_changed {
         let strokes = crate::runtime().block_on(crate::db::load_infinite_strokes());
         canvas_sent = strokes.len();
-        let payload = json!({
-            "device_uuid": device,
-            "full_catalog": false,
-            "catalog": [],
-            "pages": [],
-            "canvas": { "strokes": strokes.iter().map(stroke_json).collect::<Vec<_>>() },
-        });
-        post_json(&url, &token, &payload)?;
+        sync_request(
+            &token,
+            SyncRequest {
+                device_uuid: device.clone(),
+                full_catalog: false,
+                catalog: Vec::new(),
+                pages: Vec::new(),
+                canvas: Some(sync_pb::CanvasPayload {
+                    strokes: strokes.iter().map(stroke_payload).collect(),
+                }),
+            },
+        )?;
     }
 
     // 全部成功后才推进本地版本，失败下轮会重推
@@ -324,6 +370,6 @@ fn sync_with(state: &mut SyncState, force_full: bool) -> Result<Value, String> {
         "canvas_strokes": canvas_sent,
         "deleted_pages": deleted_pages,
         "device_uuid": device,
-        "url": url,
+        "transport": "grpc",
     }))
 }

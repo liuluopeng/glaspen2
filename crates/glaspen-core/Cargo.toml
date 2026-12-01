@@ -20,6 +20,7 @@ tracing = "0.1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
 ink-stroke-modeler-rs = "0.1"
 glaspen-chat = { path = "../../chat" }
+tonic = "0.13"
 serde_json = "1.0.150"
 glaspen-ipc = { path = "../glaspen-ipc" }
 printpdf = "0.10.0"

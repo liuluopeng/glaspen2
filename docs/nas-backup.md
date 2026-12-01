@@ -1,9 +1,11 @@
 # NAS 备份契约(glaspen2 ↔ nas/axum)
 
-> **2026-11-30 起已改为笔迹数字孪生同步（推荐）**
-> - 设置「笔迹数字孪生」按钮/后台每秒同步：复用「涂鸦身份」JWT 调
->   `POST {nas_url | chat_api_base}/api/glaspen/view/sync`，按页/画布推
->   strokes/points；axum 写 PG 镜像表（101 迁移）。
+> **2026-11-30 起已改为笔迹数字孪生同步（推荐）；2026-12-01 传输改为 protobuf/gRPC**
+> - 后台每秒同步：复用「涂鸦身份」JWT 调 **gRPC `glaspen.view.v1.TwinSync/Sync`**
+>   （旧 `POST /api/glaspen/view/sync` JSON 端点保留兼容旧客户端）；
+>   按 catalog/页/画布分批推 strokes/points；axum 写 PG 镜像表（101 迁移）。
+> - gRPC 地址解析：`GLASPEN_VIEWER_GRPC_ENDPOINT` > `GLASPEN_CHAT_ENDPOINT` >
+>   由 NAS 地址推导（dev 23001→50053，prod 23000→50051；LAN 默认 http）。
 > - **本地 SQLite 快照/导出方式不变**，仍是唯一源；不再向 axum 上传整库
 >   SQLite 文件，也不再依赖 NAS 落盘。
 > - 下文“文件上传契约”仅作为历史/旧客户端兼容说明保留。

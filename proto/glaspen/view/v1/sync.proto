@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package glaspen.view.v1;
+
+// glaspen2 数字孪生同步（笔迹 → NAS PG 镜像）protobuf 契约（2026-12）。
+// 客户端按 catalog/页/画布分批上报；服务端按 device+JWT 用户写镜像表。
+service TwinSync {
+  rpc Sync(SyncRequest) returns (SyncReply);
+}
+
+message SyncRequest {
+  string device_uuid = 1;
+  bool full_catalog = 2;
+  repeated CatalogPage catalog = 3;
+  repeated PagePayload pages = 4;
+  optional CanvasPayload canvas = 5;
+}
+
+message CatalogPage {
+  int64 page_id = 1;
+  int32 w = 2;
+  int32 h = 3;
+  int64 order_index = 4;
+  double created_at = 5;
+  bool edited = 6;
+  int64 stroke_count = 7;
+}
+
+message PagePayload {
+  int64 page_id = 1;
+  int32 w = 2;
+  int32 h = 3;
+  int64 order_index = 4;
+  double created_at = 5;
+  bool edited = 6;
+  int64 stroke_count = 7;
+  repeated StrokePayload strokes = 8;
+}
+
+message CanvasPayload {
+  repeated StrokePayload strokes = 1;
+}
+
+message StrokePayload {
+  int64 stroke_id = 1;
+  repeated double color = 2;
+  double width_scale = 3;
+  repeated StrokePoint points = 4;
+}
+
+message StrokePoint {
+  double x = 1;
+  double y = 2;
+  double w = 3;
+  double t = 4;
+}
+
+message SyncReply {
+  bool ok = 1;
+  string error = 2;
+  int64 pages = 3;
+  int64 strokes = 4;
+  int64 page_count = 5;
+  int64 stroke_count = 6;
+  int64 canvas_stroke_count = 7;
+}

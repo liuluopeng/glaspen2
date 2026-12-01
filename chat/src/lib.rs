@@ -13,6 +13,12 @@ pub mod pb {
     tonic::include_proto!("glaspen.chat.v1");
 }
 
+pub mod sync_pb {
+    //! 由 proto/glaspen/view/v1/sync.proto 生成(build.rs)：
+    //! glaspen2 → NAS 数字孪生同步（TwinSync.Sync）。
+    tonic::include_proto!("glaspen.view.v1");
+}
+
 pub mod auth;
 pub mod canvas;
 pub mod draft;
