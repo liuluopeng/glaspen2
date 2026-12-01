@@ -9512,7 +9512,9 @@ pub extern "C" fn glaspen2_rust_toggle_canvas_mode() {
         // 固定模式必须从 STROKES 全量重建 surface: 飘渺期间 draw view 可能跳过
         // surface 合成/或启动时尚未绘制, 只 setNeedsDisplay 会继续显示空 surface。
         glaspen2_rust_pageview_rebuild();
-        redraw_draw_view_now();
+        // pageview_rebuild 只更新 surface; 必须同步 display 视图+窗口,
+        // 否则固定画布首帧会继续显示空的旧 backing store。
+        force_redraw_draw_view_now();
         unsafe {
             glaspen2_swift_dispatch_main_after(0.0, std::ptr::null_mut(), deferred_draw_display)
         };
@@ -10900,23 +10902,35 @@ fn redraw_draw_view_now() {
 /// 可见性/模式切换是低频操作: 设置 needsDisplay 后立即 displayIfNeeded。
 /// AppKit 在后台/非激活窗口上可能拖到下个 runloop 周期才画, 用户按快捷键
 /// 后看到“固定画布模式”通知却没有笔迹, 就是这里没同步 flush。
-extern "C" fn deferred_draw_display(_ctx: *mut c_void) {
+/// 画视图与主窗口都要 display: 只 display draw view 时, 后台/非激活窗口
+/// 仍可能停留在旧的 backing store, 表现为切到固定画布后笔迹空白, 直到下一次
+/// 笔事件才被窗口合成出来。
+unsafe fn display_overlay_now() {
     unsafe {
         let draw = sw_draw_view();
         if !draw.is_null() {
-            let _: () = objc2::msg_send![draw as *mut objc2::runtime::AnyObject, displayIfNeeded];
+            let view = draw as *mut objc2::runtime::AnyObject;
+            let _: () = objc2::msg_send![view, displayIfNeeded];
+            // displayIfNeeded 在部分后台/非激活窗口上仍会跳过; display 强制
+            // 画视图绘制到 backing store, 避免固定画布首帧停留在旧内容。
+            let _: () = objc2::msg_send![view, display];
+        }
+        let window = sw_main_window();
+        if !window.is_null() {
+            let win = window as *mut objc2::runtime::AnyObject;
+            let _: () = objc2::msg_send![win, displayIfNeeded];
+            let _: () = objc2::msg_send![win, display];
         }
     }
 }
 
+extern "C" fn deferred_draw_display(_ctx: *mut c_void) {
+    unsafe { display_overlay_now() }
+}
+
 fn force_redraw_draw_view_now() {
     redraw_draw_view_now();
-    unsafe {
-        let draw = sw_draw_view();
-        if !draw.is_null() {
-            let _: () = objc2::msg_send![draw as *mut objc2::runtime::AnyObject, displayIfNeeded];
-        }
-    }
+    unsafe { display_overlay_now() }
 }
 
 extern "C" fn force_redraw_on_main(_ctx: *mut c_void) {
