@@ -606,15 +606,18 @@ fn render_overview(ow: i32, oh: i32) -> Option<(Vec<u8>, [f64; 4])> {
 /// core settings_snapshot)。这里只放"不是持久化设置"的值:
 /// - launchAtLogin: HKCU Run 注册表才是平台存储, 不落 user_settings;
 /// - shortcuts: 生效表(含默认补齐/保留组合/冲突消解), 由热键注册表在运行时算出。
-fn settings_snapshot_overrides() -> serde_json::Map<String, serde_json::Value> {
-    let mut overrides = serde_json::Map::new();
+fn settings_snapshot_overrides() -> glaspen_core::settings_snapshot::SnapshotOverrides {
+    use glaspen_core::settings_snapshot::SnapshotValue;
+    let mut overrides = glaspen_core::settings_snapshot::SnapshotOverrides::new();
     overrides.insert(
         "launchAtLogin".to_string(),
-        serde_json::Value::Bool(glaspen_core::export::glaspen2_is_launch_at_login() == 1),
+        SnapshotValue::Bool(glaspen_core::export::glaspen2_is_launch_at_login() == 1),
     );
     overrides.insert(
         "shortcuts".to_string(),
-        serde_json::Value::String(effective_json()),
+        SnapshotValue::Shortcuts(
+            crate::overlay::hotkeys::effective_map().into_iter().collect(),
+        ),
     );
     overrides
 }

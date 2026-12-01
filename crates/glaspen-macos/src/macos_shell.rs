@@ -2821,25 +2821,33 @@ unsafe extern "C" {
 }
 
 /// 运行时专属设置 overrides(不再序列化为 JSON C 字符串)。
-fn menu_snapshot_overrides() -> serde_json::Map<String, serde_json::Value> {
-    let launch = unsafe { glaspen2_is_launch_at_login() != 0 };
-    let shortcuts = glaspen_core::shortcut_state::values();
-    let shortcuts = serde_json::to_string(&shortcuts).unwrap_or_else(|_| "{}".to_string());
-    let flip = unsafe { glaspen2_router_flip_effect() };
-    let lang = if unsafe { glaspen2_router_lang() } == 1 {
-        "en"
-    } else {
-        "zh"
-    };
-    serde_json::json!({
-        "launchAtLogin": launch,
-        "shortcuts": shortcuts,
-        "flipEffect": flip,
-        "language": lang,
-    })
-    .as_object()
-    .cloned()
-    .unwrap_or_default()
+fn menu_snapshot_overrides() -> glaspen_core::settings_snapshot::SnapshotOverrides {
+    use glaspen_core::settings_snapshot::SnapshotValue;
+    let mut overrides = glaspen_core::settings_snapshot::SnapshotOverrides::new();
+    overrides.insert(
+        "launchAtLogin".to_string(),
+        SnapshotValue::Bool(unsafe { glaspen2_is_launch_at_login() != 0 }),
+    );
+    overrides.insert(
+        "shortcuts".to_string(),
+        SnapshotValue::Shortcuts(glaspen_core::shortcut_state::values()),
+    );
+    overrides.insert(
+        "flipEffect".to_string(),
+        SnapshotValue::Int(unsafe { glaspen2_router_flip_effect() } as i64),
+    );
+    overrides.insert(
+        "language".to_string(),
+        SnapshotValue::Str(
+            if unsafe { glaspen2_router_lang() } == 1 {
+                "en"
+            } else {
+                "zh"
+            }
+            .to_string(),
+        ),
+    );
+    overrides
 }
 
 // ── R53: 描边 cairo context 活动槽 + 光标刷新判定 ──

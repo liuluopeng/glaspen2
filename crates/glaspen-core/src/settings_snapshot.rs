@@ -77,6 +77,7 @@ use std::fmt;
 
 use glaspen_ipc::proto::SettingValue;
 use glaspen_ipc::proto::setting_value::Value as Pv;
+#[cfg(test)]
 use serde_json::{Value, json};
 
 use crate::i18n::Lang;
@@ -138,6 +139,19 @@ impl fmt::Display for SnapshotError {
 
 impl std::error::Error for SnapshotError {}
 
+/// 快照字段的类型化值。生产路径不再构造 JSON 对象。
+#[derive(Debug, Clone, PartialEq)]
+pub enum SnapshotValue {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Shortcuts(BTreeMap<String, String>),
+}
+
+/// adapter 提供的运行时覆盖表(键 → 类型化值)。
+pub type SnapshotOverrides = BTreeMap<String, SnapshotValue>;
+
 /// 两平台快照字段并集(登记表顺序, 38 项)。单平台子集见 field_names。
 pub fn snapshot_field_names() -> Vec<&'static str> {
     crate::settings::SETTINGS.iter().map(|d| d.key).collect()
@@ -162,25 +176,95 @@ pub fn field_names(platform: Platform) -> Vec<&'static str> {
 pub fn snapshot_settings(
     platform: Platform,
     lang: Option<Lang>,
-    overrides: &serde_json::Map<String, Value>,
+    overrides: &SnapshotOverrides,
 ) -> Result<glaspen_ipc::proto::AppSettings, SnapshotError> {
     let db = DbRows::load();
     let fields = build_fields(platform, lang, overrides, &db)?;
-    let value = Value::Object(
-        fields
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect(),
-    );
-    Ok(glaspen_ipc::app_settings_from_json(&value))
+    let mut s = glaspen_ipc::proto::AppSettings::default();
+    for (key, value) in fields {
+        match key {
+            "color" => s.color = value.as_int() as i32,
+            "width" => s.width = value.as_int() as i32,
+            "launchAtLogin" => s.launch_at_login = value.as_bool(),
+            "frostedGlass" => s.frosted_glass = value.as_bool(),
+            "grid" => s.grid = value.as_bool(),
+            "gridFollowStrokes" => s.grid_follow_strokes = value.as_bool(),
+            "glassFollowStrokes" => s.glass_follow_strokes = value.as_bool(),
+            "softShadow" => s.soft_shadow = value.as_bool(),
+            "invertInk" => s.invert_ink = value.as_bool(),
+            "notebookStyle" => s.notebook_style = value.as_bool(),
+            "panelTransparent" => s.panel_transparent = value.as_bool(),
+            "invertFps" => s.invert_fps = value.as_int() as i32,
+            "pressureMonitor" => s.pressure_monitor = value.as_bool(),
+            "outline" => s.outline = value.as_bool(),
+            "infiniteCanvas" => s.infinite_canvas = value.as_bool(),
+            "minimap" => s.minimap = value.as_bool(),
+            "gridSize" => s.grid_size = value.as_float(),
+            "gridDivider" => s.grid_divider = value.as_int() as i32,
+            "flipEffect" => s.flip_effect = value.as_int() as i32,
+            "gifFps" => s.gif_fps = value.as_int() as i32,
+            "gifResolution" => s.gif_resolution = value.as_float(),
+            "gifSpeed" => s.gif_speed = value.as_float(),
+            "gifEndMode" => s.gif_end_mode = value.as_int() as i32,
+            "chatApiBase" => s.chat_api_base = value.as_str().to_string(),
+            "chatUser" => s.chat_user = value.as_str().to_string(),
+            "chatHasPassword" => s.chat_has_password = value.as_bool(),
+            "chatIntegration" => s.chat_integration = value.as_bool(),
+            "showFreeCanvas" => s.show_free_canvas = value.as_bool(),
+            "showBubbleTab" => s.show_bubble_tab = value.as_bool(),
+            "bubbleReplaySpeed" => s.bubble_replay_speed = value.as_int() as i32,
+            "bubbleReplayHoldLast" => s.bubble_replay_hold_last = value.as_bool(),
+            "bubbleReplayAuto" => s.bubble_replay_auto = value.as_bool(),
+            "bubbleAutoNewPage" => s.bubble_auto_new_page = value.as_bool(),
+            "nasUrl" => s.nas_url = value.as_str().to_string(),
+            "shareCanvas" => s.share_canvas = value.as_bool(),
+            "language" => s.language = value.as_str().to_string(),
+            "shortcuts" => s.shortcuts = value.as_shortcuts().into_iter().collect(),
+            // ethereal 是 Windows 只读运行态, 不属于 AppSettings; 跳过。
+            "ethereal" => {}
+            other => {
+                return Err(SnapshotError::UnknownKey(other.to_string()));
+            }
+        }
+    }
+    Ok(s)
 }
 
+impl SnapshotValue {
+    fn as_bool(&self) -> bool {
+        matches!(self, Self::Bool(true))
+    }
+    fn as_int(&self) -> i64 {
+        match self {
+            Self::Int(v) => *v,
+            _ => 0,
+        }
+    }
+    fn as_float(&self) -> f64 {
+        match self {
+            Self::Float(v) => *v,
+            _ => 0.0,
+        }
+    }
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Str(v) => v,
+            _ => "",
+        }
+    }
+    fn as_shortcuts(&self) -> BTreeMap<String, String> {
+        match self {
+            Self::Shortcuts(v) => v.clone(),
+            _ => BTreeMap::new(),
+        }
+    }
+}
 fn build_fields(
     platform: Platform,
     lang: Option<Lang>,
-    overrides: &serde_json::Map<String, Value>,
+    overrides: &SnapshotOverrides,
     db: &DbRows,
-) -> Result<BTreeMap<&'static str, Value>, SnapshotError> {
+) -> Result<BTreeMap<&'static str, SnapshotValue>, SnapshotError> {
     validate_overrides(platform, overrides)?;
     let lang = effective_lang(lang, db, overrides);
     let mut fields = BTreeMap::new();
@@ -261,7 +345,7 @@ impl DbRows {
 
 fn validate_overrides(
     platform: Platform,
-    overrides: &serde_json::Map<String, Value>,
+    overrides: &SnapshotOverrides,
 ) -> Result<(), SnapshotError> {
     for (key, value) in overrides {
         let Some(def) = crate::settings::get(key) else {
@@ -277,7 +361,7 @@ fn validate_overrides(
             return Err(SnapshotError::BadType {
                 key: key.clone(),
                 expected: def.kind.as_str(),
-                got: json_type_name(value),
+                got: snapshot_type_name(value),
             });
         }
     }
@@ -294,23 +378,22 @@ fn validate_overrides(
     Ok(())
 }
 
-fn matches_kind(value: &Value, kind: Kind) -> bool {
+fn matches_kind(value: &SnapshotValue, kind: Kind) -> bool {
     match kind {
-        Kind::Bool => value.is_boolean(),
-        Kind::Int => value.as_i64().is_some(),
-        Kind::Float => value.as_f64().is_some_and(f64::is_finite),
-        Kind::Str => value.is_string(),
+        Kind::Bool => matches!(value, SnapshotValue::Bool(_)),
+        Kind::Int => matches!(value, SnapshotValue::Int(_)),
+        Kind::Float => matches!(value, SnapshotValue::Float(v) if v.is_finite()),
+        Kind::Str => matches!(value, SnapshotValue::Str(_)),
     }
 }
 
-fn json_type_name(value: &Value) -> &'static str {
+fn snapshot_type_name(value: &SnapshotValue) -> &'static str {
     match value {
-        Value::Null => "null",
-        Value::Bool(_) => "bool",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
+        SnapshotValue::Bool(_) => "bool",
+        SnapshotValue::Int(_) => "int",
+        SnapshotValue::Float(_) => "float",
+        SnapshotValue::Str(_) => "string",
+        SnapshotValue::Shortcuts(_) => "shortcuts",
     }
 }
 
@@ -329,12 +412,8 @@ fn platform_name(platform: Platform) -> &'static str {
 }
 
 /// 语言字段的最终值: overrides(运行时)> 显式参数 > DB > 中文缺省。
-fn effective_lang(
-    lang: Option<Lang>,
-    db: &DbRows,
-    overrides: &serde_json::Map<String, Value>,
-) -> Lang {
-    if let Some(code) = overrides.get("language").and_then(Value::as_str) {
+fn effective_lang(lang: Option<Lang>, db: &DbRows, overrides: &SnapshotOverrides) -> Lang {
+    if let Some(SnapshotValue::Str(code)) = overrides.get("language") {
         return Lang::from_code(code);
     }
     if let Some(lang) = lang {
@@ -348,50 +427,47 @@ fn field_value(
     def: &SettingDef,
     lang: Lang,
     db: &DbRows,
-    overrides: &serde_json::Map<String, Value>,
-) -> Result<Value, SnapshotError> {
-    // 运行时语言: 不读 DB(见 effective_lang), 归一为 en/zh; 也吃 overrides。
+    overrides: &SnapshotOverrides,
+) -> Result<SnapshotValue, SnapshotError> {
     if def.key == "language" {
-        return Ok(Value::String(lang.code().to_string()));
+        return Ok(SnapshotValue::Str(lang.code().to_string()));
     }
     if let Some(value) = overrides.get(def.key) {
         return Ok(value.clone());
     }
     match def.key {
-        // 派生: 画笔 RGB/宽度 → 最近预设档位(与两端启动恢复同源)。
         "color" => {
             let (r, g, b, _) = db.pen_settings();
-            Ok(json!(crate::presets::nearest_color_index(r, g, b) as i64))
+            Ok(SnapshotValue::Int(
+                crate::presets::nearest_color_index(r, g, b) as i64,
+            ))
         }
         "width" => {
             let (_, _, _, w) = db.pen_settings();
-            Ok(json!(crate::presets::nearest_width_index(w) as i64))
+            Ok(SnapshotValue::Int(
+                crate::presets::nearest_width_index(w) as i64
+            ))
         }
-        // 派生: 密码本体永不进快照, 只回是否已保存。
-        "chatHasPassword" => Ok(Value::Bool(
+        "chatHasPassword" => Ok(SnapshotValue::Bool(
             db.raw("chat_password").is_some_and(|v| !v.is_empty()),
         )),
-        // ethereal 是 Windows 的只读运行态(READONLY_KEYS, 面板不消费),
-        // 但仍按旧 Windows 快照回显 DB 值。
-        "ethereal" => Ok(Value::Bool(db.resolved(def.key).is_some_and(parse_db_bool))),
-        key if RUNTIME_ONLY_KEYS.contains(&key) => {
-            // validate_overrides 已挡住; 这里防御性报错而不是悄悄回退。
-            Err(SnapshotError::MissingRuntimeOnly(key))
-        }
+        "ethereal" => Ok(SnapshotValue::Bool(
+            db.resolved(def.key).is_some_and(parse_db_bool),
+        )),
+        key if RUNTIME_ONLY_KEYS.contains(&key) => Err(SnapshotError::MissingRuntimeOnly(key)),
         _ => Ok(db_value_or_default(def, db)),
     }
 }
 
 /// DB 值 → 快照值: 缺失/非法读值 → 缺省值; 合法值再按 D1 的 effect_for
 /// 规则钳制(与 setSetting 写入同源)。
-fn db_value_or_default(def: &SettingDef, db: &DbRows) -> Value {
+fn db_value_or_default(def: &SettingDef, db: &DbRows) -> SnapshotValue {
     let fallback = default_value(def);
     let Some(raw) = db.resolved(def.key) else {
         return fallback;
     };
     let input = SettingValue {
         value: Some(match def.kind {
-            // 历史落库是 "1"/"0"; 非法值按 atoi 语义 = 0(false), 与两端旧读取一致。
             Kind::Bool => Pv::BoolValue(parse_db_bool(raw)),
             Kind::Int => match raw.trim().parse::<i64>() {
                 Ok(n) => Pv::IntValue(n),
@@ -406,7 +482,6 @@ fn db_value_or_default(def: &SettingDef, db: &DbRows) -> Value {
     };
     match crate::settings_apply::effect_for(def.key, &input) {
         Ok(effect) => effect_payload(&effect),
-        // 只读/派生键(此路径已排除)或非法值(如 invertFps=25): 用缺省值。
         Err(_) => fallback,
     }
 }
@@ -416,37 +491,35 @@ fn parse_db_bool(raw: &str) -> bool {
 }
 
 /// SettingEffect → 快照里该字段的 JSON 值(取类型载荷字段)。
-fn effect_payload(effect: &crate::settings_apply::SettingEffect) -> Value {
+fn effect_payload(effect: &crate::settings_apply::SettingEffect) -> SnapshotValue {
     match effect.payload() {
-        crate::settings_apply::EffectPayload::Bool(v) => json!(v),
-        crate::settings_apply::EffectPayload::Int(v) => json!(v),
-        crate::settings_apply::EffectPayload::Float(v) => json!(v),
-        crate::settings_apply::EffectPayload::Str(v) => json!(v),
-        crate::settings_apply::EffectPayload::Shortcuts(v) => json!(v),
+        crate::settings_apply::EffectPayload::Bool(v) => SnapshotValue::Bool(v),
+        crate::settings_apply::EffectPayload::Int(v) => SnapshotValue::Int(v),
+        crate::settings_apply::EffectPayload::Float(v) => SnapshotValue::Float(v),
+        crate::settings_apply::EffectPayload::Str(v) => SnapshotValue::Str(v),
+        crate::settings_apply::EffectPayload::Shortcuts(v) => SnapshotValue::Shortcuts(v),
     }
 }
 
 /// 缺省值(两端旧快照/启动恢复的缺省; 新增键先在这里登记)。
-fn default_value(def: &SettingDef) -> Value {
+fn default_value(def: &SettingDef) -> SnapshotValue {
     match def.key {
-        // 两端启动恢复里的"缺省开"(历史行为)。
-        "glassFollowStrokes" | "bubbleReplayHoldLast" => Value::Bool(true),
-        // 数值缺省与两端一致(macOS g_* 初值 / Windows 运行时缺省)。
-        "gridSize" => json!(40.0),
-        "gifFps" => json!(15),
-        "gifResolution" => json!(0.5),
-        "gifSpeed" => json!(2.0),
-        "gifEndMode" => json!(1),
-        "invertFps" => json!(30),
-        "bubbleReplaySpeed" => json!(1),
-        // 派生字段的缺省(无画笔存档时): 红 / 1.0 倍宽。
-        "color" => json!(0),
-        "width" => json!(3),
+        "glassFollowStrokes" | "bubbleReplayHoldLast" => SnapshotValue::Bool(true),
+        "gridSize" => SnapshotValue::Float(40.0),
+        "gifFps" => SnapshotValue::Int(15),
+        "gifResolution" => SnapshotValue::Float(0.5),
+        "gifSpeed" => SnapshotValue::Float(2.0),
+        "gifEndMode" => SnapshotValue::Int(1),
+        "invertFps" => SnapshotValue::Int(30),
+        "bubbleReplaySpeed" => SnapshotValue::Int(1),
+        "color" => SnapshotValue::Int(0),
+        "width" => SnapshotValue::Int(3),
+        "shortcuts" => SnapshotValue::Shortcuts(BTreeMap::new()),
         _ => match def.kind {
-            Kind::Bool => Value::Bool(false),
-            Kind::Int => json!(0),
-            Kind::Float => json!(0.0),
-            Kind::Str => Value::String(String::new()),
+            Kind::Bool => SnapshotValue::Bool(false),
+            Kind::Int => SnapshotValue::Int(0),
+            Kind::Float => SnapshotValue::Float(0.0),
+            Kind::Str => SnapshotValue::Str(String::new()),
         },
     }
 }
@@ -458,15 +531,44 @@ mod tests {
     use sqlx::SqlitePool;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn overrides(values: &[(&str, Value)]) -> Map<String, Value> {
+    impl SnapshotValue {
+        fn to_json(&self) -> Value {
+            match self {
+                Self::Bool(v) => json!(*v),
+                Self::Int(v) => json!(*v),
+                Self::Float(v) => json!(*v),
+                Self::Str(v) => json!(v),
+                Self::Shortcuts(v) => json!(v),
+            }
+        }
+    }
+
+    fn sv(v: Value) -> SnapshotValue {
+        match v {
+            Value::Bool(b) => SnapshotValue::Bool(b),
+            Value::Number(n) => match n.as_i64() {
+                Some(i) => SnapshotValue::Int(i),
+                None => SnapshotValue::Float(n.as_f64().unwrap_or(0.0)),
+            },
+            Value::String(s) => SnapshotValue::Str(s),
+            Value::Object(obj) => SnapshotValue::Shortcuts(
+                obj.into_iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+                    .collect(),
+            ),
+            _ => SnapshotValue::Str(String::new()),
+        }
+    }
+
+    fn overrides(values: &[(&str, Value)]) -> SnapshotOverrides {
         values
             .iter()
-            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .map(|(k, v)| ((*k).to_string(), sv(v.clone())))
             .collect()
     }
 
     /// 两端 adapter 的最小合法 overrides(运行时专属值)。
-    fn runtime_overrides() -> Map<String, Value> {
+    fn runtime_overrides() -> SnapshotOverrides {
         overrides(&[
             ("launchAtLogin", Value::Bool(false)),
             ("shortcuts", Value::String("{}".to_string())),
@@ -476,10 +578,14 @@ mod tests {
     fn fields(
         platform: Platform,
         lang: Option<Lang>,
-        overrides: &Map<String, Value>,
+        overrides: &SnapshotOverrides,
         db: &DbRows,
     ) -> BTreeMap<&'static str, Value> {
-        build_fields(platform, lang, overrides, db).expect("快照构建应成功")
+        build_fields(platform, lang, overrides, db)
+            .expect("快照构建应成功")
+            .into_iter()
+            .map(|(k, v)| (k, v.to_json()))
+            .collect()
     }
 
     /// 旧 macOS glaspen2_macos_settings_json 的 37 个字段(D12 重构前逐字抄录,
@@ -707,7 +813,7 @@ mod tests {
     #[test]
     fn runtime_only_keys_are_required() {
         let empty = DbRows::default();
-        let no_runtime = Map::new();
+        let no_runtime = SnapshotOverrides::new();
         let err = build_fields(Platform::Macos, None, &no_runtime, &empty).unwrap_err();
         assert_eq!(err, SnapshotError::MissingRuntimeOnly("launchAtLogin"));
         let only_launch = overrides(&[("launchAtLogin", Value::Bool(true))]);
@@ -750,7 +856,7 @@ mod tests {
             SnapshotError::BadType {
                 key: "launchAtLogin".to_string(),
                 expected: "bool",
-                got: "number"
+                got: "int"
             }
         );
     }
@@ -778,12 +884,12 @@ mod tests {
         assert_eq!(auto["language"], json!("zh"));
         // overrides.language 优先级最高(运行时真值)。
         let mut with_lang = runtime_overrides();
-        with_lang.insert("language".to_string(), json!("en"));
+        with_lang.insert("language".to_string(), sv(json!("en")));
         let runtime_en = fields(Platform::Macos, Some(Lang::Zh), &with_lang, &empty);
         assert_eq!(runtime_en["language"], json!("en"));
         // 未知语言码归一为中文(与 i18n::Lang / settings_apply 一致)。
         let mut weird = runtime_overrides();
-        weird.insert("language".to_string(), json!("fr"));
+        weird.insert("language".to_string(), sv(json!("fr")));
         let normalized = fields(Platform::Macos, Some(Lang::En), &weird, &empty);
         assert_eq!(normalized["language"], json!("zh"));
     }
@@ -885,8 +991,8 @@ mod tests {
 
         // override 覆盖 DB(overrides > DB > 缺省)。
         let mut with_override = runtime_overrides();
-        with_override.insert("grid".to_string(), json!(false));
-        with_override.insert("launchAtLogin".to_string(), json!(true));
+        with_override.insert("grid".to_string(), sv(json!(false)));
+        with_override.insert("launchAtLogin".to_string(), sv(json!(true)));
         let built = fields(Platform::Macos, None, &with_override, &db);
         assert_eq!(built["grid"], json!(false));
         assert_eq!(built["launchAtLogin"], json!(true));

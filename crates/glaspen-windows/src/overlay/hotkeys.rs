@@ -496,6 +496,15 @@ pub(crate) fn apply_saved_map(hwnd: HWND, saved: &HashMap<String, String>) {
     post_reload(hwnd);
 }
 
+/// 当前生效表(action → chord, 含默认补齐/冲突消解)。
+pub(crate) fn effective_map() -> std::collections::BTreeMap<String, String> {
+    let reg = lock_registry();
+    reg.effective
+        .iter()
+        .map(|(a, c)| (a.clone(), c.clone()))
+        .collect()
+}
+
 /// 当前生效表的 JSON(含默认补齐); 设置面板 getSettings 回显用。
 pub(crate) fn effective_json() -> String {
     let reg = lock_registry();
