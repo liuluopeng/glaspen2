@@ -1162,55 +1162,6 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn json_get_str<'a>(json: &'a str, key: &str) -> &'a str {
-    let pattern = format!("\"{}\":\"", key);
-    if let Some(start) = json.find(&pattern) {
-        let val_start = start + pattern.len();
-        if let Some(end) = json[val_start..].find('"') {
-            return &json[val_start..val_start + end];
-        }
-    }
-    ""
-}
-
-fn json_get_i64(json: &str, key: &str) -> Option<i64> {
-    let pattern = format!("\"{}\":", key);
-    if let Some(start) = json.find(&pattern) {
-        let val_start = start + pattern.len();
-        let rest = &json[val_start..].trim_start();
-        let end = rest
-            .find(|c: char| !c.is_ascii_digit() && c != '-')
-            .unwrap_or(rest.len());
-        if end > 0 {
-            return rest[..end].parse::<i64>().ok();
-        }
-    }
-    None
-}
-
-/// 解析 JSON 整数数组(如 ids);缺失或类型不符时返回空数组。
-fn json_get_i64_array(json: &str, key: &str) -> Vec<i64> {
-    serde_json::from_str::<serde_json::Value>(json)
-        .ok()
-        .and_then(|v| v.get(key)?.as_array().cloned())
-        .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
-        .unwrap_or_default()
-}
-
-/// 解析 JSON bool 值(Flutter 发送的开关为 true/false)
-fn json_get_bool(json: &str, key: &str) -> Option<bool> {
-    let pattern = format!("\"{}\":", key);
-    let start = json.find(&pattern)?;
-    let rest = json[start + pattern.len()..].trim_start();
-    if rest.starts_with("true") {
-        Some(true)
-    } else if rest.starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
 /// http/https 白名单校验(与主 crate api::open_url_checked 同规则):
 /// URL 可能来自网络响应, 只放行 http/https, 其它 scheme 直接拒绝。
 fn open_url_checked(url: &str) {
