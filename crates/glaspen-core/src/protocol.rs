@@ -8,12 +8,9 @@
 //! 约束:
 //! - 新增面板命令 → 在 `COMMANDS` 加一行, 并实现两端的 handler;
 //!   `tests` 会扫描 Windows 管道与 Flutter 桥接层, 少一方就失败;
-//! - 响应统一走 `response_line`/`error_line`: 单行 JSON + 末尾 \n
-//!   (面板按行分帧), 不手拼字符串;
+//! - 响应走 typed protobuf; 不再有 JSON 行协议。
 //! - 面板启动先取 `uiConfig`, 其中带 `protocolVersion`; 面板把自身版本随
 //!   请求发来, 不一致时明确报错(独立 exe 会出现新旧面板混跑)。
-
-use serde_json::{Value, json};
 
 /// 面板 ↔ 后端协议版本。**改请求/响应形状/语义时 +1**。
 /// Flutter 侧同名常量 `kPanelProtocolVersion` 必须同步(tests 会扫描校验)。
@@ -169,79 +166,6 @@ pub fn known(name: &str) -> bool {
     command(name).is_some()
 }
 
-#[derive(Debug)]
-pub enum ProtocolError {
-    NotJson(String),
-    NotObject,
-    MissingType,
-    UnknownCommand(String),
-}
-
-impl std::fmt::Display for ProtocolError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ProtocolError::NotJson(e) => write!(f, "请求不是合法 JSON: {e}"),
-            ProtocolError::NotObject => write!(f, "请求必须是 JSON 对象"),
-            ProtocolError::MissingType => write!(f, "请求缺 type 字段"),
-            ProtocolError::UnknownCommand(c) => write!(f, "未知面板命令: {c}"),
-        }
-    }
-}
-
-/// 解析一行请求。`req_id` 缺省为 0(与管道旧约定一致)。
-#[derive(Debug, Clone)]
-pub struct Request {
-    pub req_id: i64,
-    pub command: &'static CommandDef,
-    pub payload: Value,
-}
-
-pub fn parse_request(line: &str) -> Result<Request, ProtocolError> {
-    let v: Value =
-        serde_json::from_str(line.trim_end()).map_err(|e| ProtocolError::NotJson(e.to_string()))?;
-    let obj = v.as_object().ok_or(ProtocolError::NotObject)?;
-    let name = obj
-        .get("type")
-        .and_then(Value::as_str)
-        .ok_or(ProtocolError::MissingType)?;
-    let command = command(name).ok_or_else(|| ProtocolError::UnknownCommand(name.to_string()))?;
-    let req_id = obj.get("reqId").and_then(Value::as_i64).unwrap_or(0);
-    Ok(Request {
-        req_id,
-        command,
-        payload: v,
-    })
-}
-
-/// 成功响应: `{"type":"<cmd>_response","reqId":N,"data":<data>}` + '\n'。
-pub fn response_line(req_id: i64, command: &str, data: Value) -> String {
-    format!(
-        "{}\n",
-        json!({ "type": format!("{command}_response"), "reqId": req_id, "data": data })
-    )
-}
-
-/// 失败响应: data = `{"error": msg}`(面板按行分帧, 同样带换行)。
-pub fn error_line(req_id: i64, command: &str, message: &str) -> String {
-    response_line(req_id, command, json!({ "error": message }))
-}
-
-/// 面板版本握手: 请求里必须带 `panelProtocolVersion`, 且与 [PROTOCOL_VERSION] 一致。
-/// 独立 exe 的 Windows 面板可能出现"旧面板连新覆盖层", 这里明确报错而不是静默错乱。
-pub fn check_panel_version(payload: &Value) -> Result<(), String> {
-    let panel = payload
-        .get("panelProtocolVersion")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if panel == i64::from(PROTOCOL_VERSION) {
-        Ok(())
-    } else {
-        Err(format!(
-            "面板协议版本不一致: 面板 v{panel}, 后端 v{PROTOCOL_VERSION}; 请重启面板或重新安装"
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,57 +315,4 @@ mod tests {
         assert_eq!(num, PROTOCOL_VERSION, "Flutter 与 core 协议版本不一致");
     }
 
-    #[test]
-    fn request_parsing() {
-        let r = parse_request(r#"{"type":"getSettings","reqId":7,"x":1}"#).unwrap();
-        assert_eq!(r.req_id, 7);
-        assert_eq!(r.command.name, "getSettings");
-        assert_eq!(r.payload["x"], 1);
-
-        // reqId 缺省 = 0
-        let r = parse_request(r#"{"type":"uiConfig","panelProtocolVersion":1}"#).unwrap();
-        assert_eq!(r.req_id, 0);
-
-        assert!(matches!(
-            parse_request("not json"),
-            Err(ProtocolError::NotJson(_))
-        ));
-        assert!(matches!(parse_request("[]"), Err(ProtocolError::NotObject)));
-        assert!(matches!(
-            parse_request(r#"{"reqId":1}"#),
-            Err(ProtocolError::MissingType)
-        ));
-        assert!(matches!(
-            parse_request(r#"{"type":"nope"}"#),
-            Err(ProtocolError::UnknownCommand(_))
-        ));
-    }
-
-    #[test]
-    fn response_frames_are_single_line_and_typed() {
-        let line = response_line(3, "uiConfig", json!({"a": 1}));
-        assert!(line.ends_with('\n'));
-        assert_eq!(line.matches('\n').count(), 1);
-        let v: Value = serde_json::from_str(line.trim_end()).unwrap();
-        assert_eq!(v["type"], "uiConfig_response");
-        assert_eq!(v["reqId"], 3);
-        assert_eq!(v["data"]["a"], 1);
-
-        let err = error_line(4, "getSettings", "boom");
-        assert!(err.ends_with('\n'));
-        let v: Value = serde_json::from_str(err.trim_end()).unwrap();
-        assert_eq!(v["type"], "getSettings_response");
-        assert_eq!(v["reqId"], 4);
-        assert_eq!(v["data"]["error"], "boom");
-    }
-
-    #[test]
-    fn version_handshake() {
-        assert!(check_panel_version(&json!({"panelProtocolVersion": PROTOCOL_VERSION})).is_ok());
-        assert!(check_panel_version(&json!({"panelProtocolVersion": 999})).is_err());
-        assert!(check_panel_version(&json!({})).is_err());
-        // 旧面板完全没有版本字段 → 明确报错, 不静默继续。
-        let e = check_panel_version(&json!({"panelProtocolVersion": 0})).unwrap_err();
-        assert!(e.contains("版本不一致"));
-    }
 }
