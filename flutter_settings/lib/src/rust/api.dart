@@ -3,6 +3,8 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'dart:typed_data';
+
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -405,7 +407,7 @@ class Settings {
 
   /// 可配置快捷键(action id → chord)的 JSON 字符串; 空 = 后端用默认表。
   /// chord 形如 "cmd+ctrl+Z"; 空串 = 该动作未绑定。
-  final String shortcuts;
+  final Uint8List shortcuts;
 
   const Settings({
     required this.color,

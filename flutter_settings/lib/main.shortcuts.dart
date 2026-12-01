@@ -153,25 +153,29 @@ final Set<LogicalKeyboardKey> _shortcutModifierKeys = {
   LogicalKeyboardKey.metaRight,
 };
 
-/// settings_json 的 shortcuts 字段 → 完整表(缺失动作补当前平台默认)。
+/// 后端 shortcuts bytes(StringMap protobuf) → action → chord。
+Map<String, String> _shortcutMapFromBytes(Uint8List bytes) {
+  try {
+    return Map<String, String>.from(pb.StringMap.fromBuffer(bytes).values);
+  } catch (_) {
+    return <String, String>{};
+  }
+}
+
+/// shortcuts 字段 → 完整表(缺失动作补当前平台默认)。
 Map<String, String> _decodeShortcuts(dynamic raw) {
   final defaults = _shortcutDefaults();
   final out = <String, String>{
     for (final a in _shortcutActions) a.id: defaults[a.id] ?? '',
   };
-  dynamic decoded = raw;
-  if (raw is String && raw.trim().isNotEmpty) {
-    try {
-      decoded = jsonDecode(raw);
-    } catch (_) {
-      // 损坏的存档: 保持默认表
-    }
-  }
-  if (decoded is Map) {
-    for (final a in _shortcutActions) {
-      final v = decoded[a.id];
-      if (v is String) out[a.id] = v;
-    }
+  final decoded = raw is Uint8List
+      ? _shortcutMapFromBytes(raw)
+      : raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : const <String, dynamic>{};
+  for (final a in _shortcutActions) {
+    final v = decoded[a.id];
+    if (v is String) out[a.id] = v;
   }
   return out;
 }

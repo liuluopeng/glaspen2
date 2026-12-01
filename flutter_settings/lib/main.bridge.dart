@@ -162,7 +162,7 @@ class _FrbBridge extends SettingsBridge {
       'nasUrl': s.nasUrl,
       'shareCanvas': s.shareCanvas,
       'language': s.language,
-      'shortcuts': s.shortcuts,
+      'shortcuts': _shortcutMapFromBytes(s.shortcuts),
     };
   }
 

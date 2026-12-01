@@ -1597,7 +1597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nasUrl: dco_decode_String(arr[33]),
       shareCanvas: dco_decode_bool(arr[34]),
       language: dco_decode_String(arr[35]),
-      shortcuts: dco_decode_String(arr[36]),
+      shortcuts: dco_decode_list_prim_u_8_strict(arr[36]),
     );
   }
 
@@ -1967,7 +1967,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_nasUrl = sse_decode_String(deserializer);
     var var_shareCanvas = sse_decode_bool(deserializer);
     var var_language = sse_decode_String(deserializer);
-    var var_shortcuts = sse_decode_String(deserializer);
+    var var_shortcuts = sse_decode_list_prim_u_8_strict(deserializer);
     return Settings(
       color: var_color,
       width: var_width,
@@ -2400,7 +2400,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.nasUrl, serializer);
     sse_encode_bool(self.shareCanvas, serializer);
     sse_encode_String(self.language, serializer);
-    sse_encode_String(self.shortcuts, serializer);
+    sse_encode_list_prim_u_8_strict(self.shortcuts, serializer);
   }
 
   @protected

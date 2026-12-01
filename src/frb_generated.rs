@@ -1783,7 +1783,7 @@ impl SseDecode for crate::api::Settings {
         let mut var_nasUrl = <String>::sse_decode(deserializer);
         let mut var_shareCanvas = <bool>::sse_decode(deserializer);
         let mut var_language = <String>::sse_decode(deserializer);
-        let mut var_shortcuts = <String>::sse_decode(deserializer);
+        let mut var_shortcuts = <Vec<u8>>::sse_decode(deserializer);
         return crate::api::Settings {
             color: var_color,
             width: var_width,
@@ -2476,7 +2476,7 @@ impl SseEncode for crate::api::Settings {
         <String>::sse_encode(self.nas_url, serializer);
         <bool>::sse_encode(self.share_canvas, serializer);
         <String>::sse_encode(self.language, serializer);
-        <String>::sse_encode(self.shortcuts, serializer);
+        <Vec<u8>>::sse_encode(self.shortcuts, serializer);
     }
 }
 

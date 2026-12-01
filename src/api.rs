@@ -224,7 +224,7 @@ pub struct Settings {
     pub language: String,
     /// 可配置快捷键(action id → chord)的 JSON 字符串; 空 = 后端用默认表。
     /// chord 形如 "cmd+ctrl+Z"; 空串 = 该动作未绑定。
-    pub shortcuts: String,
+    pub shortcuts: Vec<u8>,
 }
 
 impl Settings {
@@ -270,92 +270,15 @@ impl Settings {
             } else {
                 "zh".to_string()
             },
-            shortcuts: serde_json::to_string(&s.shortcuts).unwrap_or_else(|_| "{}".to_string()),
+            shortcuts: glaspen_ipc::encode_string_map(
+                &s.shortcuts
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ),
         }
     }
 
-    #[cfg(test)]
-    /// 宽松解析:推送方只发部分字段(旧 sync_settings_panel 只发 12 项)。
-    ///
-    /// D12: 快照由 core settings_snapshot 单源构建;构建失败时 FFI 返回
-    /// {"error": ...}(永不 NULL)。这里直接拒绝该帧 —— 旧实现是返回 NULL
-    /// (面板拿不到快照), 不能让宽松解析把错误帧当成"全是缺省值"推给面板。
-    fn from_json(json: &str) -> Option<Settings> {
-        let v: serde_json::Value = serde_json::from_str(json).ok()?;
-        if v.get("error").is_some() {
-            tracing::warn!("设置快照构建失败: {json}");
-            return None;
-        }
-        // 布尔容忍数字:ObjC 侧个别键历史上以 @(int) 序列化成 1/0
-        let b = |k: &str| {
-            v.get(k)
-                .map(|x| {
-                    x.as_bool()
-                        .or_else(|| x.as_i64().map(|n| n != 0))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false)
-        };
-        let i = |k: &str| v.get(k).and_then(|x| x.as_i64()).unwrap_or(0) as i32;
-        let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-        Some(Settings {
-            color: i("color"),
-            width: i("width"),
-            launch_at_login: b("launchAtLogin"),
-            frosted_glass: b("frostedGlass"),
-            grid: b("grid"),
-            grid_follow_strokes: b("gridFollowStrokes"),
-            glass_follow_strokes: b("glassFollowStrokes"),
-            soft_shadow: b("softShadow"),
-            invert_ink: b("invertInk"),
-            notebook_style: b("notebookStyle"),
-            panel_transparent: b("panelTransparent"),
-            invert_fps: i("invertFps"),
-            pressure_monitor: b("pressureMonitor"),
-            outline: b("outline"),
-            infinite_canvas: b("infiniteCanvas"),
-            minimap: b("minimap"),
-            grid_size: f("gridSize"),
-            grid_divider: i("gridDivider"),
-            flip_effect: i("flipEffect"),
-            gif_fps: i("gifFps"),
-            gif_resolution: f("gifResolution"),
-            gif_speed: f("gifSpeed"),
-            gif_end_mode: i("gifEndMode"),
-            chat_api_base: s("chatApiBase"),
-            chat_user: s("chatUser"),
-            chat_has_password: b("chatHasPassword"),
-            chat_integration: b("chatIntegration"),
-            show_free_canvas: b("showFreeCanvas"),
-            show_bubble_tab: b("showBubbleTab"),
-            bubble_replay_speed: {
-                let sp = i("bubbleReplaySpeed");
-                if sp < 1 { 1 } else { sp.min(8) }
-            },
-            bubble_replay_hold_last: v
-                .get("bubbleReplayHoldLast")
-                .map(|x| {
-                    x.as_bool()
-                        .or_else(|| x.as_i64().map(|n| n != 0))
-                        .unwrap_or(true)
-                })
-                .unwrap_or(true), // 默认 true(播完停在最后一帧)
-            bubble_replay_auto: b("bubbleReplayAuto"),
-            bubble_auto_new_page: b("bubbleAutoNewPage"),
-            nas_url: s("nasUrl"),
-            share_canvas: b("shareCanvas"),
-            language: {
-                let l = s("language");
-                if l == "en" {
-                    "en".to_string()
-                } else {
-                    "zh".to_string()
-                }
-            },
-            shortcuts: s("shortcuts"),
-        })
-    }
 }
 
 /// 设置变化推送的订阅者。ObjC 侧(菜单/快捷键改了状态)会调用
@@ -1142,91 +1065,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_settings_from_json_tolerates_partial_payload() {
-        let s = Settings::from_json(r#"{"color":3,"grid":true,"gridSize":42.5,"gridDivider":2}"#)
-            .unwrap();
-        assert_eq!(s.color, 3);
-        assert!(s.grid);
-        assert_eq!(s.grid_size, 42.5);
-        assert_eq!(s.grid_divider, 2);
-        assert!(!s.outline);
-        assert_eq!(s.gif_fps, 0);
-        // 涂鸦身份:缺字段 = 空/未保存
-        assert_eq!(s.chat_api_base, "");
-        assert_eq!(s.chat_user, "");
-        assert!(!s.chat_has_password);
-        // 语言不再跟随系统:缺字段默认中文
-        assert_eq!(s.language, "zh");
-        // 快捷键表缺字段 = 后端用默认表
-        assert_eq!(s.shortcuts, "");
-    }
-
-    /// 可配置快捷键: shortcuts 是"动作→chord"的 JSON 字符串, 原样透传给面板。
-    #[test]
-    fn test_settings_shortcuts_string_roundtrip() {
-        let s =
-            Settings::from_json(r#"{"shortcuts":"{\"undo\":\"cmd+ctrl+Z\",\"page_next\":\"\"}"}"#)
-                .unwrap();
-        assert_eq!(s.shortcuts, r#"{"undo":"cmd+ctrl+Z","page_next":""}"#);
-    }
-
-    /// 涂鸦身份字段:字符串与 has_password 保真;密码本体永不进快照。
-    #[test]
-    fn test_settings_from_json_chat_auth() {
-        let s = Settings::from_json(
-            r#"{"chatApiBase":"https://192.168.31.58:23001","chatUser":"abc","chatHasPassword":true}"#,
-        )
-        .unwrap();
-        assert_eq!(s.chat_api_base, "https://192.168.31.58:23001");
-        assert_eq!(s.chat_user, "abc");
-        assert!(s.chat_has_password);
-        assert_eq!(s.language, "zh");
-        let j = serde_json::json!({
-            "chatApiBase": "x", "chatUser": "u",
-            // 即便推送方误发密码字段,from_json 也不解析它
-            "chatPassword": "oops",
-        });
-        assert!(
-            !Settings::from_json(&j.to_string())
-                .unwrap()
-                .chat_has_password
-        );
-    }
-
-    /// ObjC 快照里的布尔可能是 @(int) 序列化出的数字 1/0(历史键),
+        /// 可配置快捷键: shortcuts 是"动作→chord"的 JSON 字符串, 原样透传给面板。
+        /// 涂鸦身份字段:字符串与 has_password 保真;密码本体永不进快照。
+        /// ObjC 快照里的布尔可能是 @(int) 序列化出的数字 1/0(历史键),
     /// 解析必须容忍——否则开关状态永远读成 false(自由涂鸦 tab 消失的根因)。
-    #[test]
-    fn test_settings_from_json_numeric_booleans() {
-        let s = Settings::from_json(
-            r#"{"chatIntegration":1,"showFreeCanvas":1,"shareCanvas":0,"grid":0}"#,
-        )
-        .unwrap();
-        assert!(s.chat_integration);
-        assert!(s.show_free_canvas);
-        assert!(!s.share_canvas);
-        assert!(!s.grid);
-    }
-
-    #[test]
-    fn test_settings_from_json_empty_is_all_defaults() {
-        let s = Settings::from_json("{}").unwrap();
-        assert_eq!(s.color, 0);
-        assert_eq!(s.width, 0);
-        assert!(!s.infinite_canvas);
-        assert_eq!(s.language, "zh");
-    }
-
-    #[test]
-    fn test_settings_language_only_zh_or_en() {
-        let en = Settings::from_json(r#"{"language":"en"}"#).unwrap();
-        assert_eq!(en.language, "en");
-        // 非法/旧值一律回落中文, 避免 MaterialApp 拿到未支持的 locale
-        let bad = Settings::from_json(r#"{"language":"fr"}"#).unwrap();
-        assert_eq!(bad.language, "zh");
-    }
-
-    #[test]
+                #[test]
     fn test_decode_thumb_blob_roundtrip() {
         let entries = vec![(7i64, vec![1u8, 2, 3]), (569i64, vec![9u8])];
         let blob = crate::export::encode_thumb_blob(&entries);
