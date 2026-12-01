@@ -1336,6 +1336,110 @@ pub fn blocks_json() -> Value {
     Value::Array(CUSTOM_BLOCKS.iter().map(|b| b.to_json()).collect())
 }
 
+// ── typed UiConfig 构造(生产路径不再拼 JSON) ──
+
+impl SettingCondition {
+    pub fn to_proto(self) -> glaspen_ipc::proto::UiSettingCondition {
+        glaspen_ipc::proto::UiSettingCondition {
+            key: self.key.to_string(),
+            equals: Some(self.equals.to_setting_value()),
+        }
+    }
+}
+
+impl OptionValue {
+    pub fn to_setting_value(self) -> glaspen_ipc::proto::SettingValue {
+        use glaspen_ipc::proto::setting_value::Value as Pv;
+        let value = match self {
+            OptionValue::Bool(v) => Pv::BoolValue(v),
+            OptionValue::Int(v) => Pv::IntValue(v),
+            OptionValue::Float(v) => Pv::DoubleValue(v),
+            OptionValue::Str(v) => Pv::StringValue(v.to_string()),
+        };
+        glaspen_ipc::proto::SettingValue { value: Some(value) }
+    }
+}
+
+impl Range {
+    pub fn to_proto(self) -> glaspen_ipc::proto::UiFormRange {
+        glaspen_ipc::proto::UiFormRange {
+            min: self.min,
+            max: self.max,
+            step: self.step,
+        }
+    }
+}
+
+impl FormMeta {
+    pub fn to_proto(&self) -> glaspen_ipc::proto::UiFormMeta {
+        glaspen_ipc::proto::UiFormMeta {
+            key: self.key.to_string(),
+            section: self.section.to_string(),
+            order: self.order as i32,
+            label_id: self.label_id.to_string(),
+            description_id: self.description_id.unwrap_or("").to_string(),
+            hint_id: self.hint_id.unwrap_or("").to_string(),
+            control: self.control.as_str().to_string(),
+            layout: self.layout.as_str().to_string(),
+            show_label: self.show_label,
+            indented: self.indented,
+            divider_before: self.divider_before,
+            unit: self
+                .unit
+                .map(|u| u.as_str().to_string())
+                .unwrap_or_default(),
+            range: self.range.map(Range::to_proto),
+            options: self
+                .options
+                .iter()
+                .map(|o| glaspen_ipc::proto::UiFormOption {
+                    value: Some(o.value.to_setting_value()),
+                    label_id: o.label_id.to_string(),
+                })
+                .collect(),
+            visible_when_feature: self.visible_when_feature.unwrap_or("").to_string(),
+            visible_when_setting: self.visible_when_setting.map(SettingCondition::to_proto),
+            enabled_when_setting: self.enabled_when_setting.map(SettingCondition::to_proto),
+            advanced: self.advanced,
+        }
+    }
+}
+
+impl Section {
+    pub fn to_proto(&self, platform: Platform, order: i32) -> glaspen_ipc::proto::UiFormSection {
+        glaspen_ipc::proto::UiFormSection {
+            id: self.id.to_string(),
+            label_id: self.label_id_for(platform).to_string(),
+            advanced: self.advanced,
+            order,
+            visible_when_setting: self.visible_when_setting.map(SettingCondition::to_proto),
+        }
+    }
+}
+
+impl CustomBlock {
+    pub fn to_proto(&self) -> glaspen_ipc::proto::UiCustomBlock {
+        glaspen_ipc::proto::UiCustomBlock {
+            id: self.id.to_string(),
+            section: self.section.to_string(),
+            order: self.order as i32,
+            visible_when_setting: self.visible_when_setting.map(SettingCondition::to_proto),
+        }
+    }
+}
+
+pub fn sections_typed(platform: Platform) -> Vec<glaspen_ipc::proto::UiFormSection> {
+    SECTIONS
+        .iter()
+        .enumerate()
+        .map(|(i, s)| s.to_proto(platform, i as i32))
+        .collect()
+}
+
+pub fn blocks_typed() -> Vec<glaspen_ipc::proto::UiCustomBlock> {
+    CUSTOM_BLOCKS.iter().map(CustomBlock::to_proto).collect()
+}
+
 #[cfg(test)]
 mod tests {
     //! D11b 终态闸门(schema 是唯一事实源, 迁移 oracle 已删除)。

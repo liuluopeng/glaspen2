@@ -8,6 +8,7 @@
 //! 规则: 新增动作 / 改默认键位 / 改保留组合 → **只改本文件**;
 //! Windows 壳 (`overlay/hotkeys.rs`) 与面板都从这里取, 不再各留一份表。
 
+#[cfg(test)]
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,10 +198,6 @@ pub fn hold_hotkeys(platform: Platform) -> HoldHotkeys {
 }
 
 /// 动作 id 列表(JSON 数组, 面板/壳按此顺序展示; macOS 壳解析用)。
-pub fn action_ids_json() -> String {
-    serde_json::to_string(&ACTIONS.iter().map(|a| a.id).collect::<Vec<_>>())
-        .unwrap_or_else(|_| "[]".to_string())
-}
 
 pub fn actions() -> &'static [ActionDef] {
     ACTIONS
@@ -252,6 +249,7 @@ pub fn force_bound(platform: Platform) -> Vec<&'static str> {
 }
 
 /// chord 令牌 → 面板显示名。macOS 用符号, Windows 用文本(键名一致)。
+#[cfg(test)]
 fn chord_names(platform: Platform) -> Value {
     if platform.is_windows() {
         json!({
@@ -276,6 +274,7 @@ fn chord_names(platform: Platform) -> Value {
 /// `name` 是键帽显示文字(Win/Opt/Ctrl…), `label` 是 chord 令牌(cmd/alt/ctrl…),
 /// 与面板 `_KeyCap(label: 显示, name: 令牌)` 的构造一致。
 /// 不再由 Flutter 按平台拼这一行。
+#[cfg(test)]
 fn modifier_row(platform: Platform) -> Value {
     let (left, right) = if platform.is_windows() {
         (
@@ -324,6 +323,7 @@ fn modifier_row(platform: Platform) -> Value {
 ///
 /// 纯增量: 旧字段一个不改、不升 protocolVersion(Dart 旧代码忽略未知字段),
 /// 面板仍是旧的手写表单; D11b 才让 Dart 按这份 metadata 渲染。
+#[cfg(test)]
 fn settings_schema_with_form() -> Value {
     let mut schema = crate::settings::schema_value();
     for entry in schema
@@ -346,6 +346,7 @@ fn settings_schema_with_form() -> Value {
 }
 
 /// 面板启动时拉取的一次性平台配置(JSON)。字段名即 Dart 侧 `_UiConfig` 的契约。
+#[cfg(test)]
 pub fn ui_config_json(platform: Platform) -> String {
     let win = platform.is_windows();
     let hold = hold_hotkeys(platform);
@@ -406,15 +407,206 @@ pub fn ui_config_json(platform: Platform) -> String {
     .to_string()
 }
 
-/// Windows 命名管道的一次 `uiConfig` 响应行(以 \n 结尾 —— 面板按行分帧)。
-///
-/// 放在 core 里(而不是 Windows-only 模块里)是为了能在 macOS 上用单测锁住
-/// 协议形状: type/reqId/data 字段、末尾换行、data 是 JSON 对象而非转义字符串。
-/// 面板 UI schema 的 typed 形式(adapter 不再解析 JSON)。
-pub fn ui_config_typed(platform: Platform) -> glaspen_ipc::proto::UiConfig {
-    glaspen_ipc::ui_config_from_json(&ui_config_json(platform)).unwrap_or_default()
+fn chord_names_typed(platform: Platform) -> std::collections::HashMap<String, String> {
+    let pairs: &[(&str, &str)] = if platform.is_windows() {
+        &[
+            ("cmd", "Win"),
+            ("ctrl", "Ctrl"),
+            ("alt", "Alt"),
+            ("shift", "Shift"),
+            ("Up", "↑"),
+            ("Down", "↓"),
+            ("Left", "←"),
+            ("Right", "→"),
+            ("PageUp", "PgUp"),
+            ("PageDown", "PgDn"),
+            ("Return", "Enter"),
+            ("Escape", "Esc"),
+            ("Backspace", "Bksp"),
+            ("Delete", "Del"),
+            ("Tab", "Tab"),
+            ("Space", "Space"),
+        ]
+    } else {
+        &[
+            ("cmd", "⌘"),
+            ("ctrl", "⌃"),
+            ("alt", "⌥"),
+            ("shift", "⇧"),
+            ("Up", "↑"),
+            ("Down", "↓"),
+            ("Left", "←"),
+            ("Right", "→"),
+            ("PageUp", "PgUp"),
+            ("PageDown", "PgDn"),
+            ("Return", "↩"),
+            ("Escape", "Esc"),
+            ("Backspace", "⌫"),
+            ("Delete", "⌦"),
+            ("Tab", "⇥"),
+            ("Space", "Space"),
+        ]
+    };
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
+fn key_cap(name: &str, label: &str, width: f64, modifier: bool) -> glaspen_ipc::proto::UiKeyCap {
+    glaspen_ipc::proto::UiKeyCap {
+        name: name.to_string(),
+        label: label.to_string(),
+        width,
+        modifier,
+    }
+}
+
+fn modifier_row_typed(platform: Platform) -> glaspen_ipc::proto::UiModifierRow {
+    let (left, right) = if platform.is_windows() {
+        (
+            vec![
+                key_cap("ctrl", "ctrl", 1.25, true),
+                key_cap("win", "cmd", 1.25, true),
+                key_cap("alt", "alt", 1.25, true),
+            ],
+            vec![
+                key_cap("alt", "alt", 1.25, true),
+                key_cap("win", "cmd", 1.25, true),
+                key_cap("ctrl", "ctrl", 1.25, true),
+            ],
+        )
+    } else {
+        (
+            vec![
+                key_cap("ctrl", "ctrl", 1.25, true),
+                key_cap("opt", "alt", 1.25, true),
+                key_cap("cmd", "cmd", 1.25, true),
+            ],
+            vec![
+                key_cap("cmd", "cmd", 1.25, true),
+                key_cap("opt", "alt", 1.25, true),
+                key_cap("ctrl", "ctrl", 1.25, true),
+            ],
+        )
+    };
+    glaspen_ipc::proto::UiModifierRow {
+        left,
+        space: vec![key_cap("space", "Space", 5.0, false)],
+        right,
+    }
+}
+
+fn settings_schema_typed(platform: Platform) -> Vec<glaspen_ipc::proto::UiSettingSpec> {
+    crate::settings::SETTINGS
+        .iter()
+        .filter(|def| {
+            if platform.is_windows() {
+                def.platforms.win
+            } else {
+                def.platforms.mac
+            }
+        })
+        .map(|def| {
+            let form = crate::settings_form::meta_for(def.key)
+                .map(|m| m.to_proto())
+                .or_else(|| {
+                    crate::settings_form::non_form_meta(def.key).map(|m| {
+                        glaspen_ipc::proto::UiFormMeta {
+                            control: m.control.as_str().to_string(),
+                            ..Default::default()
+                        }
+                    })
+                });
+            glaspen_ipc::proto::UiSettingSpec {
+                key: def.key.to_string(),
+                db_key: def.db_key.to_string(),
+                kind: def.kind.as_str().to_string(),
+                mac: def.platforms.mac,
+                win: def.platforms.win,
+                form,
+            }
+        })
+        .collect()
+}
+
+/// 平台 UI 配置的 typed 形式(Dart 通过 FRB/管道直接解码 protobuf)。
+pub fn ui_config_typed(platform: Platform) -> glaspen_ipc::proto::UiConfig {
+    let win = platform.is_windows();
+    let hold = hold_hotkeys(platform);
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        "requireModifier".to_string(),
+        glaspen_ipc::proto::LocalizedText {
+            zh: if win {
+                "需要同时按 Ctrl 或 Alt"
+            } else {
+                "需要同时按 Ctrl 或 Option"
+            }
+            .to_string(),
+            en: if win {
+                "Must include Ctrl or Alt"
+            } else {
+                "Must include Ctrl or Option"
+            }
+            .to_string(),
+        },
+    );
+    messages.insert(
+        "reserved".to_string(),
+        glaspen_ipc::proto::LocalizedText {
+            zh: if win {
+                "已被系统或按住类功能保留"
+            } else {
+                "已被系统、常用 App 或按住类功能保留"
+            }
+            .to_string(),
+            en: if win {
+                "Reserved by the system or hold features"
+            } else {
+                "Reserved by macOS, common apps, or hold features"
+            }
+            .to_string(),
+        },
+    );
+    let mut features = std::collections::HashMap::new();
+    features.insert("invertInk".to_string(), !win);
+    features.insert("pageFlipEffect".to_string(), !win);
+    features.insert("pageExport".to_string(), !win);
+    features.insert("ocrSearch".to_string(), !win);
+    let mut hold_hotkeys = std::collections::HashMap::new();
+    hold_hotkeys.insert("gif".to_string(), hold.gif.to_string());
+    hold_hotkeys.insert("draft".to_string(), hold.draft.to_string());
+    hold_hotkeys.insert("send".to_string(), hold.send.to_string());
+    glaspen_ipc::proto::UiConfig {
+        platform: if win { "windows" } else { "macos" }.to_string(),
+        is_windows: win,
+        font_scale: if win { 1.0 } else { 1.4 },
+        chord_separator: if win { "+" } else { "" }.to_string(),
+        chord_names: chord_names_typed(platform),
+        modifier_word: if win { "Alt" } else { "Option" }.to_string(),
+        messages,
+        defaults: defaults(platform)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        hold_hotkeys,
+        reserved: reserved(platform).iter().map(|s| s.to_string()).collect(),
+        force_bound: force_bound(platform)
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        action_order: ACTIONS.iter().map(|a| a.id.to_string()).collect(),
+        modifier_row: Some(modifier_row_typed(platform)),
+        features,
+        settings: settings_schema_typed(platform),
+        settings_sections: crate::settings_form::sections_typed(platform),
+        settings_blocks: crate::settings_form::blocks_typed(),
+        protocol_version: crate::protocol::PROTOCOL_VERSION,
+    }
+}
+
+#[cfg(test)]
 pub fn pipe_ui_config_response_json(req_id: i64) -> String {
     format!(
         "{{\"type\":\"uiConfig_response\",\"reqId\":{req_id},\"data\":{}}}\n",

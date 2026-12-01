@@ -265,7 +265,9 @@ mod tests {
         frame.body = Some(crate::proto::frame::Body::SetSetting(
             crate::proto::SetSetting {
                 key: "grid".to_string(),
-                value: Some(crate::json_to_setting_value(&serde_json::json!(true))),
+                value: Some(crate::proto::SettingValue {
+                    value: Some(crate::proto::setting_value::Value::BoolValue(true)),
+                }),
             },
         ));
         let mut bytes = PB_MAGIC.to_vec();

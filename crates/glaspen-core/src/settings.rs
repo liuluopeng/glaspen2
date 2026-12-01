@@ -15,6 +15,7 @@
 //! - 落库键保持历史兼容: `db_key` 优先 snake_case 规范键, 旧别名在
 //!   `db::canonical_setting_key` 里迁移。
 
+#[cfg(test)]
 use serde_json::{Value, json};
 
 use crate::ui::Platform;
@@ -345,6 +346,7 @@ pub fn keys_for(platform: Platform) -> Vec<&'static str> {
 /// 给面板 UI 的 schema(键/类型/落库键/平台可用性)。
 /// 面板用它做启动自检: 后端实际下发的设置键必须覆盖当前平台的全部登记项,
 /// 否则就是"这个平台漏实现了一项"。
+#[cfg(test)]
 pub fn schema_value() -> Value {
     Value::Array(
         SETTINGS
