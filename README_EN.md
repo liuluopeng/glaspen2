@@ -9,6 +9,9 @@ Like writing on a glass overlay in front of your monitor.
 
 <p align="center"><img src="./introduct/demo.gif" width="480"></p>
 
+<p align="center"><img src="./introduct/玻璃涂鸦_9-13s.gif" width="480"></p>
+<p align="center"><img src="./introduct/converted.gif" width="320"></p>
+
 A regular stylus is treated as a mouse by the OS — this app removes that behavior.  
 Ideal for remote meetings, teaching, screen annotation, and quick notes.
 
@@ -37,8 +40,6 @@ Switch from the tabs at the top of the settings panel, or the "Infinite canvas" 
 - **Quick GIF recording**
   Hold `⌘⌃R`, doodle, release — the doodle is turned into an animated GIF and copied to the clipboard.
   Frame rate / resolution / playback speed are configurable in settings.
-
-<p align="center"><img src="./introduct/chat.jpg" width="480"></p>
 
 - **Export** screenshot with background / screenshot without background / Xournal notes / SVG / GIF / PDF
   The infinite canvas has its own exports: a **paged PDF** sized to the screen, or a **whole-canvas SVG** (content bounding box, unaffected by the current lens).

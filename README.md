@@ -9,6 +9,9 @@
 
 <p align="center"><img src="./introduct/demo.gif" width="480"></p>
 
+<p align="center"><img src="./introduct/玻璃涂鸦_9-13s.gif" width="480"></p>
+<p align="center"><img src="./introduct/converted.gif" width="320"></p>
+
 普通的数位笔不在笔记软件中操作时, 会被操作系统当成鼠标, 本人不希望数位笔有鼠标的作用.  
 此APP适用于远程会议 远程教学 屏幕标注 临时便签 等场景.
 
@@ -37,8 +40,6 @@
 - **快捷录制 GIF**
   按住 `⌘⌃R` 涂鸦, 松开手自动把这段涂鸦生成动画 GIF 并复制到系统剪切板.
   设置面板可调帧率 / 分辨率 / 播放速度.
-
-<p align="center"><img src="./introduct/chat.jpg" width="320"><img src="./introduct/converted.gif" width="320"></p>
 
 - **导出** 有背景截图 / 无背景截图 / Xournal 笔记 / SVG / GIF / PDF
   无限画布可单独导出: 按屏幕尺寸**分页的 PDF**, 或**整幅 SVG**(按内容包围盒, 不受当前镜头影响).
