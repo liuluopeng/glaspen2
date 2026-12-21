@@ -2,7 +2,7 @@
 
 # 玻璃涂鸦
 
-<p align="center"><img src="./introduct/icon.png" width="120"></p>
+<p align="center"><img src="./introduct/ScreenShot_2026-12-21_135546_653@2x.png" width="350"></p>
 
 实现了键鼠和数位板的分离.  
 相当于在显示器前加了一面玻璃做笔记.
